@@ -10,10 +10,10 @@ flowchart LR
 ## Run it
 
 ```
-createdb stacksync_mini      # once
-uv run live_demo.py          # a page with buttons: watch the sync work, and break it
-uv run step4_try_it.py       # all three in sync
-uv run step5_problems.py     # break it in 8 ways, watch it recover
+createdb stacksync_mini             # once
+uv run demos/live_demo.py           # a page with buttons: watch the sync work, and break it
+uv run demos/step4_three_places.py  # all three in sync
+uv run demos/step5_problems.py      # break it in 8 ways, watch it recover
 ```
 
 ## 1. How one change travels
@@ -88,20 +88,20 @@ Sending twice is safe: each new contact carries our own key, so the app finds it
 
 ```mermaid
 flowchart LR
-    E["sync_engine.py<br/>the rules"] --> D["database.py<br/>the tables"]
-    E --> S["salesforce_connector.py"]
-    E --> N["netsuite_connector.py"]
+    E["engine.py<br/>the rules"] --> D["database.py<br/>the tables"]
+    E --> S["connectors/salesforce.py"]
+    E --> N["connectors/netsuite.py"]
     S --> C["calls.py<br/>wait and try again"]
     N --> C
-    C --> FS["fake_salesforce.py"]
-    C --> FN["fake_netsuite.py"]
+    C --> FS["fakes/salesforce.py"]
+    C --> FN["fakes/netsuite.py"]
 ```
 
-A new app needs a new connector. The rules stay the same.
+It all lives in `src/stacksync_mini`. A new app needs a new connector with the same five parts, listed in `connectors/__init__.py`. The rules stay the same.
 
 ## What it is not
 
 A small version, built in one day with AI help. It has never run on a real Salesforce or NetSuite account. It handles one company and four fields, and it has no timer.
 
-- **[QUESTIONS.md](QUESTIONS.md)**: what is missing, why, and how I would build it
-- **[NOTES.md](NOTES.md)**: every detail, with links to the official docs
+- **[QUESTIONS.md](docs/QUESTIONS.md)**: what is missing, why, and how I would build it
+- **[NOTES.md](docs/NOTES.md)**: every detail, with links to the official docs

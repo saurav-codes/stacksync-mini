@@ -1,12 +1,13 @@
-"""database.py: the Postgres tables.
+"""The Postgres tables.
 
-  contacts     the customer's own table
-  changes      notes: "this row changed". Postgres writes them, one for each app
-  id_map       which contact in which app is which row, and the values we last synced
-  bookmark     where we stopped reading in each app
-  issues       rows an app refused, and why
-  conflicts    the value that lost when both sides changed the same field
+contacts     the customer's own table
+changes      notes: "this row changed". Postgres writes them, one for each app
+id_map       which contact in which app is which row, and the values we last synced
+bookmark     where we stopped reading in each app
+issues       rows an app refused, and why
+conflicts    the value that lost when both sides changed the same field
 """
+
 import psycopg
 
 DATABASE = "dbname=stacksync_mini"
@@ -49,13 +50,13 @@ TABLES = """
 """
 
 
-def connect():
+def connect() -> psycopg.Connection:
     # autocommit: every statement is saved at once. To save several together, or none of them,
     # put them inside "with db.transaction()".
     return psycopg.connect(DATABASE, autocommit=True)
 
 
-def reset_tables(*apps):
+def reset_tables(*apps: str) -> None:
     """Start from empty tables. Only the demos do this."""
     names = ", ".join(f"'{app}'" for app in apps)
     with connect() as db:

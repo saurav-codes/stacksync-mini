@@ -1,11 +1,11 @@
 # Notes: every detail, the sources, and what is simplified
 
-Start with the [README](README.md). This file is for looking things up.
+Start with the [README](../README.md). This file is for looking things up.
 
 ## How step 1 works
 
 ```
-   step1_try_it.py / later: the sync engine
+   a demo, or the sync through a connector
               |
               |  request(method, path, params, body, headers)
               v

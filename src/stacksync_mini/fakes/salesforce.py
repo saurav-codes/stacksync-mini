@@ -1,4 +1,4 @@
-"""fake_salesforce.py: a small local stand-in for the Salesforce REST API.
+"""A small local stand-in for the Salesforce REST API.
 
 Step 1 of stacksync-mini. It stores Contacts in SQLite and answers calls shaped
 like the real REST API, including the behaviour that makes syncing hard:
@@ -19,6 +19,7 @@ Only one query shape is understood (it is the one a sync needs):
 and its bookmark form, which continues after one exact record:
   ... WHERE SystemModstamp > <t> OR (SystemModstamp = <t> AND Id > '<id>') ORDER BY SystemModstamp, Id
 """
+
 import calendar
 import itertools
 import random
@@ -27,11 +28,22 @@ import sqlite3
 import time
 
 API = "/services/data/v62.0"
-MAX_COLLECTION = 200      # Salesforce: a collection call takes at most 200 records
-PAGE_DEFAULT, PAGE_MIN, PAGE_MAX = 2000, 200, 2000   # query page size rules
+MAX_COLLECTION = 200  # Salesforce: a collection call takes at most 200 records
+PAGE_DEFAULT, PAGE_MIN, PAGE_MAX = 2000, 200, 2000  # query page size rules
 WRITABLE = {"FirstName", "LastName", "Email", "Phone", "External_Id__c"}
-FIELDS = ["Id", "FirstName", "LastName", "Name", "Email", "Phone", "External_Id__c",
-          "IsDeleted", "CreatedDate", "LastModifiedDate", "SystemModstamp"]
+FIELDS = [
+    "Id",
+    "FirstName",
+    "LastName",
+    "Name",
+    "Email",
+    "Phone",
+    "External_Id__c",
+    "IsDeleted",
+    "CreatedDate",
+    "LastModifiedDate",
+    "SystemModstamp",
+]
 BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 
@@ -42,15 +54,15 @@ def make_id(n):
     while n:
         n, r = divmod(n, 62)
         body = BASE62[r] + body
-    id15 = "003" + "Dn0" + body.rjust(9, "0")   # 003 = Contact, Dn0 = made-up instance
+    id15 = "003" + "Dn0" + body.rjust(9, "0")  # 003 = Contact, Dn0 = made-up instance
     suffix = ""
     for chunk in range(3):
-        bits = sum(1 << i for i, c in enumerate(id15[chunk * 5:chunk * 5 + 5]) if c.isupper())
+        bits = sum(1 << i for i, c in enumerate(id15[chunk * 5 : chunk * 5 + 5]) if c.isupper())
         suffix += "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"[bits]
     return id15 + suffix
 
 
-def to_api_time(seconds):
+def to_api_time(seconds: float) -> str:
     """Salesforce prints datetimes like 2026-12-16T10:00:00.000+0000 (whole seconds)."""
     return time.strftime("%Y-%m-%dT%H:%M:%S.000+0000", time.gmtime(seconds))
 
@@ -75,18 +87,21 @@ class FakeSalesforce:
         self.daily_limit, self.used = daily_limit, 0
         self.lock_error_rate, self.rng = lock_error_rate, random.Random(seed)
         self.clock = clock or (lambda: int(time.time()))
-        self.saved_queries = {}   # query locator -> full result list, for nextRecordsUrl
+        self.saved_queries = {}  # query locator -> full result list, for nextRecordsUrl
 
     # ---------- the API: one method, shaped like HTTP ----------
 
     def request(self, method, path, params=None, body=None, headers=None):
         """Returns (status, headers, json). Every call uses one request from the daily allowance."""
         if self.used >= self.daily_limit:
-            return 403, self._limit_header(), [{"errorCode": "REQUEST_LIMIT_EXCEEDED",
-                                                "message": "TotalRequests Limit exceeded."}]
+            return (
+                403,
+                self._limit_header(),
+                [{"errorCode": "REQUEST_LIMIT_EXCEEDED", "message": "TotalRequests Limit exceeded."}],
+            )
         self.used += 1
         params, body, headers = params or {}, body or {}, headers or {}
-        route = path[len(API):] if path.startswith(API) else path
+        route = path[len(API) :] if path.startswith(API) else path
 
         if method == "GET" and route in ("/query", "/queryAll"):
             status, data = self._query(params["q"], route == "/queryAll", headers)
@@ -101,10 +116,15 @@ class FakeSalesforce:
         elif method == "DELETE" and route == "/composite/sobjects":
             status, data = self._delete_many(params["ids"].split(","), params.get("allOrNone") == "true")
         elif method == "GET" and route == "/limits":
-            status, data = 200, {"DailyApiRequests": {"Max": self.daily_limit,
-                                                      "Remaining": self.daily_limit - self.used}}
+            status, data = (
+                200,
+                {"DailyApiRequests": {"Max": self.daily_limit, "Remaining": self.daily_limit - self.used}},
+            )
         else:
-            status, data = 404, [{"errorCode": "NOT_FOUND", "message": "The requested resource does not exist"}]
+            status, data = (
+                404,
+                [{"errorCode": "NOT_FOUND", "message": "The requested resource does not exist"}],
+            )
         return status, self._limit_header(), data
 
     def _limit_header(self):
@@ -115,20 +135,34 @@ class FakeSalesforce:
 
     def _query(self, soql, include_deleted, headers):
         # The optional OR (...) part is the sync's bookmark: "everything after this timestamp and Id".
-        m = re.fullmatch(r"SELECT (.+) FROM Contact(?: WHERE SystemModstamp (>=|>) (\S+)"
-                         r"(?: OR \(SystemModstamp = (\S+) AND Id > '(\w+)'\))?)?"
-                         r" ORDER BY SystemModstamp, Id", soql.strip())
+        m = re.fullmatch(
+            r"SELECT (.+) FROM Contact(?: WHERE SystemModstamp (>=|>) (\S+)"
+            r"(?: OR \(SystemModstamp = (\S+) AND Id > '(\w+)'\))?)?"
+            r" ORDER BY SystemModstamp, Id",
+            soql.strip(),
+        )
         if not m:
-            return 400, [{"errorCode": "MALFORMED_QUERY", "message": "fake_salesforce only understands: "
-                          "SELECT ... FROM Contact [WHERE SystemModstamp >= ... [OR (SystemModstamp = ... AND Id > '...')]]"
-                          " ORDER BY SystemModstamp, Id"}]
+            return 400, [
+                {
+                    "errorCode": "MALFORMED_QUERY",
+                    "message": "fake_salesforce only understands: "
+                    "SELECT ... FROM Contact [WHERE SystemModstamp >= ..."
+                    " [OR (SystemModstamp = ... AND Id > '...')]]"
+                    " ORDER BY SystemModstamp, Id",
+                }
+            ]
         fields = [f.strip() for f in m.group(1).split(",")]
         unknown = [f for f in fields if f not in FIELDS]
         if unknown:
-            return 400, [{"errorCode": "INVALID_FIELD", "message": f"No such column '{unknown[0]}' on entity 'Contact'"}]
+            return 400, [
+                {
+                    "errorCode": "INVALID_FIELD",
+                    "message": f"No such column '{unknown[0]}' on entity 'Contact'",
+                }
+            ]
         where, args = [], []
         if not include_deleted:
-            where.append("IsDeleted = 0")          # /query hides deleted rows, /queryAll does not
+            where.append("IsDeleted = 0")  # /query hides deleted rows, /queryAll does not
         if m.group(4):
             where.append(f"(SystemModstamp {m.group(2)} ? OR (SystemModstamp = ? AND Id > ?))")
             args += [from_soql_time(m.group(3)), from_soql_time(m.group(4)), m.group(5)]
@@ -157,16 +191,35 @@ class FakeSalesforce:
     def _page(self, locator, offset):
         # This mock freezes the result list when the query runs and hands it out page by page.
         records, size = self.saved_queries[locator]
-        page = {"totalSize": len(records), "done": offset + size >= len(records),
-                "records": records[offset:offset + size]}
+        page = {
+            "totalSize": len(records),
+            "done": offset + size >= len(records),
+            "records": records[offset : offset + size],
+        }
         if not page["done"]:
             page["nextRecordsUrl"] = f"{API}/query/{locator}-{offset + size}"
         return page
 
     def _record(self, row, fields):
-        r = dict(zip(["Id", "FirstName", "LastName", "Email", "Phone", "External_Id__c",
-                      "IsDeleted", "CreatedDate", "LastModifiedDate", "SystemModstamp"], row))
-        r["Name"] = " ".join(x for x in (r["FirstName"], r["LastName"]) if x)   # computed, never stored
+        r = dict(
+            zip(
+                [
+                    "Id",
+                    "FirstName",
+                    "LastName",
+                    "Email",
+                    "Phone",
+                    "External_Id__c",
+                    "IsDeleted",
+                    "CreatedDate",
+                    "LastModifiedDate",
+                    "SystemModstamp",
+                ],
+                row,
+                strict=True,
+            )
+        )
+        r["Name"] = " ".join(x for x in (r["FirstName"], r["LastName"]) if x)  # computed, never stored
         r["IsDeleted"] = bool(r["IsDeleted"])
         for t in ("CreatedDate", "LastModifiedDate", "SystemModstamp"):
             r[t] = to_api_time(r[t])
@@ -178,8 +231,12 @@ class FakeSalesforce:
 
     def _write_many(self, records, all_or_none, mode):
         if len(records) > MAX_COLLECTION:
-            return 400, [{"errorCode": "EXCEEDED_ID_LIMIT",
-                          "message": "record limit reached. cannot submit more than 200 records into this call"}]
+            return 400, [
+                {
+                    "errorCode": "EXCEEDED_ID_LIMIT",
+                    "message": "record limit reached. cannot submit more than 200 records into this call",
+                }
+            ]
         results = [self._write_one(rec, mode) for rec in records]
         return 200, self._finish(results, all_or_none, keep_id=(mode == "update"))
 
@@ -188,34 +245,53 @@ class FakeSalesforce:
         A rolled-back update still reports its Id. A rolled-back create has none: the record never existed."""
         if all_or_none and not all(r["success"] for r in results):
             self.db.rollback()
-            return [r if not r["success"] else
-                    {**({"id": r["id"]} if keep_id else {}), **error("ALL_OR_NONE_OPERATION_ROLLED_BACK",
-                                                "Record rolled back because not all records were valid and the request was using AllOrNone header")}
-                    for r in results]
+            return [
+                r
+                if not r["success"]
+                else {
+                    **({"id": r["id"]} if keep_id else {}),
+                    **error(
+                        "ALL_OR_NONE_OPERATION_ROLLED_BACK",
+                        "Record rolled back because not all records were valid and the request was using"
+                        " AllOrNone header",
+                    ),
+                }
+                for r in results
+            ]
         self.db.commit()
         return results
 
     def _write_one(self, rec, mode):
         # Salesforce trims spaces at both ends of a text value before saving it.
-        values = {k: v.strip() if isinstance(v, str) else v
-                  for k, v in rec.items() if k not in ("attributes", "Id")}
+        values = {
+            k: v.strip() if isinstance(v, str) else v for k, v in rec.items() if k not in ("attributes", "Id")
+        }
         read_only = [k for k in values if k not in WRITABLE]
         if read_only:
-            return error("INVALID_FIELD_FOR_INSERT_UPDATE",
-                         f"Unable to create/update fields: {', '.join(read_only)}.", read_only)
+            return error(
+                "INVALID_FIELD_FOR_INSERT_UPDATE",
+                f"Unable to create/update fields: {', '.join(read_only)}.",
+                read_only,
+            )
         if "Email" in values and values["Email"] and "@" not in values["Email"]:
-            return error("INVALID_EMAIL_ADDRESS", f"Email: invalid email address: {values['Email']}", ["Email"])
+            return error(
+                "INVALID_EMAIL_ADDRESS", f"Email: invalid email address: {values['Email']}", ["Email"]
+            )
 
         existing = None
         if mode == "update":
-            existing = self.db.execute("SELECT Id, IsDeleted FROM contact WHERE Id = ?", (rec.get("Id"),)).fetchone()
+            existing = self.db.execute(
+                "SELECT Id, IsDeleted FROM contact WHERE Id = ?", (rec.get("Id"),)
+            ).fetchone()
             if not existing:
                 return error("INVALID_CROSS_REFERENCE_KEY", "invalid cross reference id", ["Id"])
             if existing[1]:
                 return error("ENTITY_IS_DELETED", "entity is deleted", [])
         elif mode == "upsert":
-            existing = self.db.execute("SELECT Id, IsDeleted FROM contact WHERE External_Id__c = ? AND IsDeleted = 0",
-                                       (values.get("External_Id__c"),)).fetchone()
+            existing = self.db.execute(
+                "SELECT Id, IsDeleted FROM contact WHERE External_Id__c = ? AND IsDeleted = 0",
+                (values.get("External_Id__c"),),
+            ).fetchone()
 
         # A new contact needs a LastName. An existing one may leave it out, but can't blank it.
         if not values.get("LastName", existing):
@@ -229,31 +305,63 @@ class FakeSalesforce:
             if values:
                 sets = ", ".join(f"{k} = ?" for k in values)
                 try:
-                    self.db.execute(f"UPDATE contact SET {sets}, LastModifiedDate = ?, SystemModstamp = ? WHERE Id = ?",
-                                    [*values.values(), now, now, existing[0]])
+                    self.db.execute(
+                        f"UPDATE contact SET {sets}, LastModifiedDate = ?, SystemModstamp = ? WHERE Id = ?",
+                        [*values.values(), now, now, existing[0]],
+                    )
                 except sqlite3.IntegrityError:
                     return self._duplicate(values["External_Id__c"])
-            return {"id": existing[0], "success": True, "errors": [], **({"created": False} if mode == "upsert" else {})}
+            return {
+                "id": existing[0],
+                "success": True,
+                "errors": [],
+                **({"created": False} if mode == "upsert" else {}),
+            }
 
         new_id = make_id(next(self.ids))
         try:
-            self.db.execute("INSERT INTO contact (Id, FirstName, LastName, Email, Phone, External_Id__c,"
-                            " CreatedDate, LastModifiedDate, SystemModstamp) VALUES (?,?,?,?,?,?,?,?,?)",
-                            (new_id, values.get("FirstName"), values["LastName"], values.get("Email"),
-                             values.get("Phone"), values.get("External_Id__c"), now, now, now))
+            self.db.execute(
+                "INSERT INTO contact (Id, FirstName, LastName, Email, Phone, External_Id__c,"
+                " CreatedDate, LastModifiedDate, SystemModstamp) VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    new_id,
+                    values.get("FirstName"),
+                    values["LastName"],
+                    values.get("Email"),
+                    values.get("Phone"),
+                    values.get("External_Id__c"),
+                    now,
+                    now,
+                    now,
+                ),
+            )
         except sqlite3.IntegrityError:
             return self._duplicate(values["External_Id__c"])
-        return {"id": new_id, "success": True, "errors": [], **({"created": True} if mode == "upsert" else {})}
+        return {
+            "id": new_id,
+            "success": True,
+            "errors": [],
+            **({"created": True} if mode == "upsert" else {}),
+        }
 
     def _duplicate(self, external_id):
-        holder = self.db.execute("SELECT Id FROM contact WHERE External_Id__c = ?", (external_id,)).fetchone()[0]
-        return error("DUPLICATE_VALUE", "duplicate value found: External_Id__c duplicates value on record"
-                     f" with id: {holder}", ["External_Id__c"])
+        holder = self.db.execute(
+            "SELECT Id FROM contact WHERE External_Id__c = ?", (external_id,)
+        ).fetchone()[0]
+        return error(
+            "DUPLICATE_VALUE",
+            f"duplicate value found: External_Id__c duplicates value on record with id: {holder}",
+            ["External_Id__c"],
+        )
 
     def _delete_many(self, ids, all_or_none):
         if len(ids) > MAX_COLLECTION:
-            return 400, [{"errorCode": "EXCEEDED_ID_LIMIT",
-                          "message": "record limit reached. cannot submit more than 200 records into this call"}]
+            return 400, [
+                {
+                    "errorCode": "EXCEEDED_ID_LIMIT",
+                    "message": "record limit reached. cannot submit more than 200 records into this call",
+                }
+            ]
         now, results = self.clock(), []
         for i in ids:
             found = self.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (i,)).fetchone()
@@ -275,18 +383,31 @@ class FakeSalesforce:
         now = self.clock()
         for i in range(n):
             k = first_external_id + i
-            self.db.execute("INSERT INTO contact (Id, FirstName, LastName, Email, Phone, External_Id__c,"
-                            " CreatedDate, LastModifiedDate, SystemModstamp) VALUES (?,?,?,?,?,?,?,?,?)",
-                            (make_id(next(self.ids)), "User", str(k), f"user{k}@example.com",
-                             f"555-{k:04d}", f"app-{k}", now, now, now))
+            self.db.execute(
+                "INSERT INTO contact (Id, FirstName, LastName, Email, Phone, External_Id__c,"
+                " CreatedDate, LastModifiedDate, SystemModstamp) VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    make_id(next(self.ids)),
+                    "User",
+                    str(k),
+                    f"user{k}@example.com",
+                    f"555-{k:04d}",
+                    f"app-{k}",
+                    now,
+                    now,
+                    now,
+                ),
+            )
         self.db.commit()
 
     def admin_user_edit(self, record_id, **values):
         """A sales rep edits a record in the Salesforce UI. Uses no API calls."""
         now = self.clock()
         sets = ", ".join(f"{k} = ?" for k in values)
-        self.db.execute(f"UPDATE contact SET {sets}, LastModifiedDate = ?, SystemModstamp = ? WHERE Id = ?",
-                        [*values.values(), now, now, record_id])
+        self.db.execute(
+            f"UPDATE contact SET {sets}, LastModifiedDate = ?, SystemModstamp = ? WHERE Id = ?",
+            [*values.values(), now, now, record_id],
+        )
         self.db.commit()
 
     def admin_automation_touch(self, record_id):

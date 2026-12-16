@@ -1,26 +1,16 @@
-"""Run: uv run step3_try_it.py
+"""Run: uv run demos/step3_push.py
 Shows the push half and what makes the sync two-way: no bouncing back, conflicts, retries, issues."""
-import calendar
-from database import connect, reset_tables
-from fake_salesforce import FakeSalesforce
-from salesforce_connector import SalesforceConnector
-from sync_engine import SyncEngine
 
+from common import Clock, title
 
-class Clock:
-    """A clock we can move by hand."""
-    def __init__(self):
-        self.now = calendar.timegm((2026, 12, 16, 10, 0, 0))
-    def __call__(self):
-        return self.now
-
-
-def title(text):
-    print(f"\n=== {text} ===")
+from stacksync_mini.connectors.salesforce import SalesforceConnector
+from stacksync_mini.database import connect, reset_tables
+from stacksync_mini.engine import SyncEngine
+from stacksync_mini.fakes.salesforce import FakeSalesforce
 
 
 def pull():
-    clock.now += 5           # pull() leaves rows from the current second for later
+    clock.now += 5  # pull() leaves rows from the current second for later
     print("pull:", engine.pull())
 
 
@@ -40,21 +30,31 @@ def sf_id(db_id):
 
 def show(db_id):
     """Look straight into both databases, without using API calls."""
-    print("  database:  ", engine.db.execute("SELECT first_name, last_name, email, phone FROM contacts"
-                                             " WHERE id = %s", (db_id,)).fetchone())
-    print("  salesforce:", sf.db.execute("SELECT FirstName, LastName, Email, Phone FROM contact"
-                                         " WHERE Id = ?", (sf_id(db_id),)).fetchone())
+    print(
+        "  database:  ",
+        engine.db.execute(
+            "SELECT first_name, last_name, email, phone FROM contacts WHERE id = %s", (db_id,)
+        ).fetchone(),
+    )
+    print(
+        "  salesforce:",
+        sf.db.execute(
+            "SELECT FirstName, LastName, Email, Phone FROM contact WHERE Id = ?", (sf_id(db_id),)
+        ).fetchone(),
+    )
 
 
 clock = Clock()
 sf = FakeSalesforce(clock=clock)
 reset_tables("salesforce")
 engine = SyncEngine(SalesforceConnector(sf, clock, sleep=lambda seconds: None))
-app = connect()   # the customer's app: its own connection to Postgres
+app = connect()  # the customer's app: its own connection to Postgres
 
 title("1. The app adds 450 contacts: push sends them in 3 calls (200 + 200 + 50)")
-app.cursor().executemany("INSERT INTO contacts (first_name, last_name, email, phone) VALUES (%s,%s,%s,%s)",
-                         [("App", str(i), f"app{i}@example.com", f"555-{i:04d}") for i in range(1, 451)])
+app.cursor().executemany(
+    "INSERT INTO contacts (first_name, last_name, email, phone) VALUES (%s,%s,%s,%s)",
+    [("App", str(i), f"app{i}@example.com", f"555-{i:04d}") for i in range(1, 451)],
+)
 push()
 print("contacts in Salesforce:", sf.db.execute("SELECT count(*) FROM contact").fetchone()[0])
 
@@ -75,8 +75,10 @@ for db_id in range(101, 141):
 sf.lock_error_rate = 0.3
 push()
 sf.lock_error_rate = 0.0
-print("rows with the new phone in Salesforce:",
-      sf.db.execute("SELECT count(*) FROM contact WHERE Phone = '555-MOVED'").fetchone()[0])
+print(
+    "rows with the new phone in Salesforce:",
+    sf.db.execute("SELECT count(*) FROM contact WHERE Phone = '555-MOVED'").fetchone()[0],
+)
 
 title("5. Bad data becomes an issue once, and goes out again after it is fixed")
 edit(2, email="not-an-email")
@@ -90,7 +92,7 @@ push()
 print("issues:", engine.db.execute("SELECT * FROM issues").fetchall())
 
 title("6. Both sides edit the same contact, different fields: both edits survive")
-pull()                       # first take in our own writes from steps 4 and 5
+pull()  # first take in our own writes from steps 4 and 5
 sf.admin_user_edit(sf_id(3), Email="rep@example.com")
 edit(3, phone="555-APP")
 pull()
@@ -107,11 +109,17 @@ print("conflicts (app, db_id, field, winner, kept, lost):")
 for row in engine.db.execute("SELECT * FROM conflicts"):
     print(" ", row)
 
-title("8. The app flags a contact as deleted: push deletes it in Salesforce, and our own delete is skipped when it comes back")
+title(
+    "8. The app flags a contact as deleted: push deletes it in Salesforce,"
+    " and our own delete is skipped when it comes back"
+)
 gone = sf_id(5)
 edit(5, deleted=True)
 push()
-print("IsDeleted in Salesforce:", sf.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (gone,)).fetchone()[0])
+print(
+    "IsDeleted in Salesforce:",
+    sf.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (gone,)).fetchone()[0],
+)
 pull()
 
 title("9. The app removes a row completely: the trigger still tells us, and Salesforce follows")
@@ -119,7 +127,10 @@ gone = sf_id(6)
 app.execute("DELETE FROM contacts WHERE id = 6")
 print("changes table:", engine.db.execute("SELECT * FROM changes").fetchall())
 push()
-print("IsDeleted in Salesforce:", sf.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (gone,)).fetchone()[0])
+print(
+    "IsDeleted in Salesforce:",
+    sf.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (gone,)).fetchone()[0],
+)
 
 title("10. Nothing left to do on either side")
 pull()
