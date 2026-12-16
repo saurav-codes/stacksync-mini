@@ -1,9 +1,10 @@
 """Run: uv run step3_try_it.py
 Shows the push half and what makes the sync two-way: no bouncing back, conflicts, retries, issues."""
 import calendar
+from database import connect, reset_tables
 from fake_salesforce import FakeSalesforce
 from salesforce_connector import SalesforceConnector
-from sync_engine import SyncEngine, connect, reset_tables
+from sync_engine import SyncEngine
 
 
 class Clock:

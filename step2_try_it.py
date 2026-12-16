@@ -1,9 +1,10 @@
 """Run: uv run step2_try_it.py
 Shows the pull half of the sync: Salesforce -> Postgres."""
 import calendar
+from database import reset_tables
 from fake_salesforce import FakeSalesforce
 from salesforce_connector import SalesforceConnector
-from sync_engine import SyncEngine, reset_tables
+from sync_engine import SyncEngine
 
 
 class Clock:

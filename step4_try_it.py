@@ -2,11 +2,12 @@
 Salesforce <-> Postgres <-> NetSuite. Postgres sits in the middle."""
 import calendar
 import random
+from database import connect, reset_tables
 from fake_netsuite import FakeNetSuite
 from fake_salesforce import FakeSalesforce
 from netsuite_connector import NetSuiteConnector
 from salesforce_connector import SalesforceConnector
-from sync_engine import SyncEngine, connect, reset_tables, sync
+from sync_engine import SyncEngine, sync
 
 random.seed(1)   # waits have a random part. This gives the same waits every time we run the demo.
 

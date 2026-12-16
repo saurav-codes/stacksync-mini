@@ -2,9 +2,10 @@
 Breaks the sync in 8 ways, on purpose, and shows how it gets back on its feet."""
 import calendar
 import random
+from database import connect, reset_tables
 from fake_salesforce import FakeSalesforce
 from salesforce_connector import SalesforceConnector
-from sync_engine import SyncEngine, connect, reset_tables
+from sync_engine import SyncEngine
 
 random.seed(1)   # waits have a random part. This gives the same waits every time we run the demo.
 
