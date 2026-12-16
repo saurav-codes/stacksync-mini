@@ -60,7 +60,7 @@ Our side is a real Postgres database. Only Salesforce is fake, and it keeps its 
 - **Per-record errors** the fake produces: `INVALID_EMAIL_ADDRESS` and `REQUIRED_FIELD_MISSING` (bad data, retrying won't help), `UNABLE_TO_LOCK_ROW` (someone else holds the row, retrying usually works), `INVALID_FIELD_FOR_INSERT_UPDATE` (you tried to write a read-only field like `Name`), `DUPLICATE_VALUE`, `ENTITY_IS_DELETED`.
 - **Upsert by `External_Id__c`** creates the record the first time and updates it after that. Same call twice, still one record. This is the main tool against duplicates.
 - **Deletes are soft.** The row goes to the recycle bin with `IsDeleted = true` and a new `SystemModstamp`. `/query` hides it; `/queryAll` shows it. That is how a sync finds out something was deleted.
-- **`SystemModstamp` vs `LastModifiedDate`.** Automation (triggers, background jobs) moves `SystemModstamp` but not `LastModifiedDate`. Poll by `LastModifiedDate` and you miss those changes.
+- **`SystemModstamp` vs `LastModifiedDate`.** Salesforce's own background code can move `SystemModstamp` without moving `LastModifiedDate`. The docs say this does not mean Apex triggers, the ones customers write. Poll by `LastModifiedDate` and you can miss those changes.
 
 ## Salesforce behaviour copied, and where it comes from
 
@@ -71,7 +71,7 @@ Our side is a real Postgres database. Only Salesforce is fake, and it keeps its 
 | Deleted rows | only `/queryAll` returns them | [QueryAll](https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api_rest/dome_queryall.htm) |
 | Bulk writes | max 200 records, `allOrNone` default false, per-record `success` and `errors` | [sObject Collections update](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-composite-sobjects-collections-update.html), [upsert](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-composite-sobjects-collections-upsert.html) |
 | Daily limit | HTTP 403 `REQUEST_LIMIT_EXCEEDED` | [Status codes and error responses](https://developer.salesforce.com/docs/platform/api-rest/guide/errorcodes.html) |
-| SystemModstamp | also moved by automation | [System fields](https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/sfdx_cli_reference/system_fields.htm) |
+| SystemModstamp | also moved by Salesforce's own background code | [System fields](https://developer.salesforce.com/docs/platform/object-reference/guide/system-fields.html) |
 | Delete history | `getDeleted` covers at most 15 days (not built yet, noted) | [sObject Get Deleted](https://developer.salesforce.com/docs/atlas.en-us.api_rest.meta/api/resources_getdeleted.htm) |
 
 `UNABLE_TO_LOCK_ROW` is a common real error when two processes update the same record; it isn't on the REST status-code page, so its wording here follows how it shows up in practice.
@@ -87,7 +87,7 @@ Our side is a real Postgres database. Only Salesforce is fake, and it keeps its 
 ## Questions a CTO may ask about step 1
 
 1. **Why build a fake instead of using a Salesforce developer org?** It's fast, free, repeatable, and I can force the hard cases (lock errors, limits, ties) on demand. A real org is the next test, not the first.
-2. **Why poll `SystemModstamp` and not `LastModifiedDate`?** Automation changes `SystemModstamp` only. If I watched `LastModifiedDate`, trigger and workflow changes would never sync.
+2. **Why poll `SystemModstamp` and not `LastModifiedDate`?** `LastModifiedDate` is for changes by a user. `SystemModstamp` also moves when Salesforce's own background code changes a record, so it misses less.
 3. **Why does the bookmark need the Id too?** Timestamps are whole seconds and imports stamp thousands of rows with the same second. With only a timestamp, `>` skips the rest of that second and `>=` reads the whole second again on every poll. `(SystemModstamp, Id)` gives a strict order.
 4. **What do you do with a partial failure in a 200-record call?** Read the result per record. Retry only `UNABLE_TO_LOCK_ROW` and similar, waiting longer each time. Bad data like `INVALID_EMAIL_ADDRESS` goes to a list of issues for a human, because retrying it only burns API calls.
 5. **How do you avoid running out of API calls?** Batch 200 per call, ask for big query pages, skip records that didn't really change, watch `Sforce-Limit-Info`, and slow down before the limit, not after the 403.
