@@ -8,7 +8,7 @@ Six Postgres tables:
   contacts     the customer's table: our own integer id, the fields, a deleted flag
   id_map       which contact in which app is which row, plus the last synced values
   changes      which rows changed since the last push, one note per app, written by a trigger
-  bookmark     per app: the time and id of the last contact we read
+  bookmark     per app, and per list in that app: the time and id of the last contact we read
   issues       rows an app refused as bad data, and why
   conflicts    the losing value each time both sides changed the same field
 
@@ -25,6 +25,8 @@ push(), Postgres -> app. Run it after pull(), because pull() settles the conflic
 One idea stops a change from bouncing back and forth: "last_synced" in id_map is what the app
 held after our last read or write. If a side still equals it, that side has no news to copy.
 """
+import re
+
 import psycopg
 from psycopg.types.json import Jsonb
 
@@ -52,7 +54,7 @@ def reset_tables(*apps):
                                    last_name TEXT, email TEXT, phone TEXT, deleted BOOLEAN DEFAULT false);
             CREATE TABLE id_map (app TEXT, app_id TEXT, db_id BIGINT, last_synced JSONB,
                                  PRIMARY KEY (app, app_id), UNIQUE (app, db_id));
-            CREATE TABLE bookmark (app TEXT PRIMARY KEY, changed_at TEXT, app_id TEXT);
+            CREATE TABLE bookmark (app TEXT, list TEXT, changed_at TEXT, app_id TEXT, PRIMARY KEY (app, list));
             CREATE TABLE issues (app TEXT, db_id BIGINT, refused JSONB, code TEXT, message TEXT,
                                  PRIMARY KEY (app, db_id));
             CREATE TABLE conflicts (app TEXT, db_id BIGINT, field TEXT, winner TEXT, kept TEXT, lost TEXT);
@@ -79,21 +81,25 @@ class SyncEngine:
         did = {"created": 0, "updated": 0, "deleted": 0, "unchanged": 0, "api_calls": 0,
                "stopped": "caught up"}
         calls_before = self.connector.caller.count
-        bookmark = self.db.execute("SELECT changed_at, app_id FROM bookmark WHERE app = %s",
-                                   (self.app,)).fetchone()
         try:
-            for page in self.connector.changes_after(bookmark):
-                with self.db.transaction():   # data, id_map and bookmark are saved together, or not at all
-                    for contact in page:
-                        did[self._apply(contact)] += 1
-                    if page:
-                        self.db.execute("INSERT INTO bookmark VALUES (%s,%s,%s) ON CONFLICT (app) DO UPDATE"
-                                        " SET changed_at = EXCLUDED.changed_at, app_id = EXCLUDED.app_id",
-                                        (self.app, *page[-1]["bookmark"]))
+            for name in self.connector.lists:
+                self._pull_list(name, did)
         except TryLater as reason:
             did["stopped"] = str(reason)   # the bookmark is saved, so the next pull goes on from here
         did["api_calls"] = self.connector.caller.count - calls_before
         return did
+
+    def _pull_list(self, name, did):
+        bookmark = self.db.execute("SELECT changed_at, app_id FROM bookmark WHERE app = %s AND list = %s",
+                                   (self.app, name)).fetchone()
+        for page in self.connector.changes_after(name, bookmark):
+            with self.db.transaction():   # data, id_map and bookmark are saved together, or not at all
+                for contact in page:
+                    did[self._apply(contact)] += 1
+                if page:
+                    self.db.execute("INSERT INTO bookmark VALUES (%s,%s,%s,%s) ON CONFLICT (app, list) DO UPDATE"
+                                    " SET changed_at = EXCLUDED.changed_at, app_id = EXCLUDED.app_id",
+                                    (self.app, name, *page[-1]["bookmark"]))
 
     def _apply(self, contact):
         app_id, theirs = contact["id"], contact["values"]
@@ -111,9 +117,10 @@ class SyncEngine:
             self.db.execute("DELETE FROM changes WHERE app = %s AND db_id = %s", (self.app, mapped[0]))
             return "deleted"
 
-        if not mapped and contact["db_id"] and self._create_unanswered(contact["db_id"]):
+        our_key = re.fullmatch(r"db-([1-9][0-9]{0,17})", contact["key"] or "")
+        if not mapped and our_key and self._create_unanswered(int(our_key[1])):
             # push() created this but never got the reply. Link it to its row, don't insert a copy.
-            self._save_synced(app_id, contact["db_id"], theirs)
+            self._save_synced(app_id, int(our_key[1]), theirs)
             return "unchanged"
         if not mapped:
             db_id = self.db.execute("INSERT INTO contacts (first_name, last_name, email, phone)"
@@ -188,7 +195,8 @@ class SyncEngine:
             elif gone:
                 work["deleted"].append(contact)
             elif not app_id:
-                work["created"].append({**contact, "values": dict(zip(FIELDS, ours))})
+                # The key comes from our own row id, so a create that is sent twice has the same key.
+                work["created"].append({**contact, "key": f"db-{db_id}", "values": dict(zip(FIELDS, ours))})
             else:
                 # Send only the fields we changed, so we don't write old values over the others.
                 changed = {f: new for f, new, old in zip(FIELDS, ours, synced) if new != old}

@@ -1,14 +1,14 @@
 """salesforce_connector.py: everything the sync needs to know about Salesforce, and nothing else.
 
 A connector is a translator. The sync engine speaks one simple language, and each connector turns
-it into the calls one app understands. Every connector has the same three things:
+it into the calls one app understands. Every connector has the same five things:
 
-  name                     how this app is called in our tables
-  changes_after(bookmark)  gives pages of contacts that changed after the bookmark, oldest first
-  write(kind, contacts)    creates, updates or deletes contacts, and says what happened to each
+  name                           how this app is called in our tables
+  batch                          how many contacts fit in one write
+  lists                          the lists to read. Each one has its own bookmark
+  changes_after(list, bookmark)  gives pages of contacts that changed after the bookmark, oldest first
+  write(kind, contacts)          creates, updates or deletes contacts, and says what happened to each
 """
-import re
-
 from calls import Caller, TryLater
 from fake_salesforce import API, to_api_time
 
@@ -21,6 +21,7 @@ OUR_SHARE = 0.9    # stop at 90% of the daily calls. The customer's other tools 
 class SalesforceConnector:
     name = "salesforce"
     batch = 200        # the most records Salesforce takes in one write call
+    lists = ["contacts"]   # deleted contacts are in the same list, with a flag
 
     def __init__(self, sf, clock, page_size=2000, **options):
         self.clock, self.page_size = clock, page_size
@@ -41,7 +42,7 @@ class SalesforceConnector:
         self.near_limit = int(used) >= int(allowed) * OUR_SHARE
         return body
 
-    def changes_after(self, bookmark):
+    def changes_after(self, _, bookmark):
         soql = f"SELECT Id, {', '.join(FIELDS.values())}, External_Id__c, IsDeleted, SystemModstamp FROM Contact"
         if bookmark:
             # Time alone is not enough: thousands of contacts can share one second.
@@ -64,10 +65,9 @@ class SalesforceConnector:
             page = self._call("GET", page["nextRecordsUrl"])
 
     def _to_ours(self, record):
-        our_key = re.fullmatch(r"db-([1-9][0-9]{0,17})", record["External_Id__c"] or "")   # set when we created it
         return {"id": record["Id"], "deleted": record["IsDeleted"],
                 "bookmark": (record["SystemModstamp"], record["Id"]),
-                "db_id": int(our_key[1]) if our_key else None,
+                "key": record["External_Id__c"],
                 "values": [record[f] for f in FIELDS.values()]}
 
     def write(self, kind, contacts):
@@ -79,8 +79,8 @@ class SalesforceConnector:
                        for c in contacts]
             for record, c in zip(records, contacts):
                 if kind == "created":
-                    # The key comes from our own row id, so sending this twice still makes one contact.
-                    record["External_Id__c"] = f"db-{c['db_id']}"
+                    # "Create or update" by our key, so sending this twice still makes one contact.
+                    record["External_Id__c"] = c["key"]
                 else:
                     record["Id"] = c["id"]
             if kind == "created":
