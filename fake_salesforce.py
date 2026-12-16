@@ -196,7 +196,9 @@ class FakeSalesforce:
         return results
 
     def _write_one(self, rec, mode):
-        values = {k: v for k, v in rec.items() if k not in ("attributes", "Id")}
+        # Salesforce trims spaces at both ends of a text value before saving it.
+        values = {k: v.strip() if isinstance(v, str) else v
+                  for k, v in rec.items() if k not in ("attributes", "Id")}
         read_only = [k for k in values if k not in WRITABLE]
         if read_only:
             return error("INVALID_FIELD_FOR_INSERT_UPDATE",
