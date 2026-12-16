@@ -20,7 +20,7 @@
   }
   * { box-sizing: border-box; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, sans-serif; }
-  main { max-width: 1180px; margin: 0 auto; padding: 20px 24px; display: grid; gap: 16px; }
+  main { max-width: 1440px; margin: 0 auto; padding: 20px 24px; display: grid; gap: 16px; }
   h1 { font-size: 24px; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
   .intro { color: var(--quiet); margin-top: 4px; text-wrap: pretty; }
 
@@ -41,7 +41,8 @@
   .caption.good { color: var(--done); }
   .now button { flex: none; }
 
-  .stage { display: grid; grid-template-columns: 1fr 88px 1fr 88px 1fr; align-items: stretch; }
+  .view { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 20px; align-items: start; }
+  .stage { display: grid; grid-template-columns: 1fr 72px 1fr 72px 1fr; align-items: stretch; }
   .place { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; min-height: 250px; }
   .place.off { border-color: var(--bad); border-style: dashed; }
   .place.off .cells { opacity: 0.35; }
@@ -58,7 +59,7 @@
   .done .new { color: var(--done); }
   .card.wait { border-color: var(--wait); }
   .card.done { border-color: var(--done); }
-  .dots { display: grid; grid-template-columns: repeat(auto-fill, minmax(9px, 1fr)); gap: 3px; }
+  .dots { display: grid; grid-template-columns: repeat(auto-fill, minmax(7px, 1fr)); gap: 3px; }
   .dot { aspect-ratio: 1; border-radius: 2px; background: var(--rest); }
   .dot.wait { background: var(--wait); }
   .dot.done { background: var(--done); }
@@ -67,6 +68,23 @@
   .wire { position: relative; align-self: center; height: 2px; background: var(--line); }
   .packet { position: absolute; top: 50%; left: 0; width: 18px; height: 18px; margin: -9px; border-radius: 50%; background: var(--accent); }
   .packet.bad { background: var(--bad); }
+
+  .waiting { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 12px;
+             line-height: 1.2; color: var(--quiet); }
+  .waiting b { display: block; font-size: 18px; color: var(--wait); font-variant-numeric: tabular-nums; }
+
+  .inside { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; font-size: 13px; }
+  .inside h3 { font-size: 17px; }
+  .inside h4 { font-size: 13px; margin-top: 10px; }
+  .inside h4 small { font-size: 13px; font-weight: 400; color: var(--quiet); }
+  .inside p { color: var(--quiet); overflow-wrap: anywhere; }
+  .log { height: 200px; overflow-y: auto; margin-top: 6px; border-top: 1px solid var(--line); }
+  .log div { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+  .log span { overflow-wrap: anywhere; min-width: 0; }
+  .log .call { font: 12px/1.4 ui-monospace, monospace; color: var(--quiet); }
+  .log .call b { flex: none; color: var(--done); }
+  .log .bad, .log .bad b { color: var(--bad); }
+  .log .step { font-weight: 600; }
 
   .key { display: flex; flex-wrap: wrap; gap: 6px 20px; color: var(--quiet); font-size: 14px; }
   .key i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; background: var(--rest); }
@@ -77,6 +95,7 @@
   dd { margin: 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .note { color: var(--quiet); font-size: 14px; max-width: 75ch; text-wrap: pretty; }
 
+  @media (max-width: 1100px) { .view { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 760px) {
     main { padding: 16px; gap: 16px; }
     .choices { grid-template-columns: 1fr; gap: 14px; }
@@ -88,7 +107,9 @@
     dd { font-size: 17px; line-height: 1.2; }
     .stage { grid-template-columns: 1fr; }
     .place { min-height: 0; padding: 10px 12px; }
-    .wire { justify-self: center; width: 2px; height: 26px; }
+    .wire { justify-self: center; width: 2px; height: 34px; }
+    .waiting { left: 16px; bottom: auto; top: 50%; transform: translateY(-50%); white-space: nowrap; }
+    .waiting b { display: inline; font-size: 14px; }
     .packet { left: 50%; top: 0; }
     .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 8px; }
     .card { font-size: 12px; padding: 3px 8px; margin: 0; }
@@ -99,7 +120,7 @@
 <main>
   <div>
     <h1>One change, three places</h1>
-    <p class="intro">Press a button. The real sync runs on this laptop, then you watch what it did, slowed down.</p>
+    <p class="intro">Press a button. The real sync runs on this laptop and every step is recorded. Then you watch that recording, slowed down.</p>
   </div>
 
   <div class="choices">
@@ -129,12 +150,21 @@
 
   <div class="result" id="result"></div>
 
+  <div class="view">
   <div class="stage" id="stage">
     <section class="place" data-place="salesforce"><header><h3>Salesforce</h3><span></span></header><div class="cells"></div></section>
-    <div class="wire" data-wire="salesforce"></div>
+    <div class="wire" data-wire="salesforce"><div class="waiting"></div></div>
     <section class="place" data-place="postgres"><header><h3>Postgres</h3><span></span></header><div class="cells"></div></section>
-    <div class="wire" data-wire="netsuite"></div>
+    <div class="wire" data-wire="netsuite"><div class="waiting"></div></div>
     <section class="place" data-place="netsuite"><header><h3>NetSuite</h3><span></span></header><div class="cells"></div></section>
+  </div>
+  <section class="inside">
+    <h3>Inside the sync</h3>
+    <div class="log" id="log" tabindex="0" aria-label="What ran"></div>
+    <h4>bookmark <small>where we stopped reading</small></h4><div id="bookmark"></div>
+    <h4>conflicts <small>values that lost</small> <span id="conflict-count"></span></h4><div id="conflicts"></div>
+    <h4>issues <small>contacts an app refused</small></h4><div id="issues"></div>
+  </section>
   </div>
 
   <p class="key"><span><i></i>Not changed</span><span><i style="background:var(--wait)"></i>Changed, not everywhere yet</span><span><i style="background:var(--done)"></i>Changed, and the same in all three</span></p>
@@ -212,6 +242,39 @@ function send(frame, ms) {
   packet.animate({ transform: path }, { duration: ms, easing: "ease-in-out" }).finished.then(() => packet.remove());
 }
 
+const APPS = { salesforce: "Salesforce", netsuite: "NetSuite" };
+
+function lines(id, rows) {
+  document.getElementById(id).replaceChildren(...(rows.length ? rows : ["Empty"]).map(text => {
+    const p = document.createElement("p");
+    p.textContent = text;
+    return p;
+  }));
+}
+
+// Our own tables, exactly as they were at this step.
+function drawTables(tables) {
+  for (const app in APPS) {
+    const box = document.querySelector(`[data-wire="${app}"] .waiting`), count = tables.notes[app] || 0, b = document.createElement("b");
+    b.textContent = count;
+    box.replaceChildren(...(count ? [b, count === 1 ? " note" : " notes"] : []));
+  }
+  lines("bookmark", tables.bookmark.map(([app, list, time, id]) => `${APPS[app]}, ${list}: ${time}, id ${id}`));
+  lines("conflicts", tables.conflicts.map(([row, field, kept, lost]) => `Contact ${row}, ${field}: kept ${kept}, lost ${lost}`));
+  lines("issues", tables.issues.map(([app, row, code]) => `Contact ${row} in ${APPS[app]}: ${code}`));
+  document.getElementById("conflict-count").textContent = tables.conflict_count || "";
+}
+
+function addToLog(frame) {
+  const log = document.getElementById("log"), row = document.createElement("div"), text = document.createElement("span");
+  row.className = (frame.call ? "call" : frame.kind === "start" || frame.kind === "step" ? "step" : "") + (frame.trouble ? " bad" : "");
+  text.textContent = frame.call || frame.text;
+  row.append(text);
+  if (frame.call) { const status = document.createElement("b"); status.textContent = frame.status; row.append(status); }
+  log.append(row);
+  log.scrollTop = log.scrollHeight;
+}
+
 function mark(frame) {
   if (frame.kind !== "down" && frame.kind !== "up") return;
   panel(frame.app).classList.toggle("off", frame.kind === "down");
@@ -228,13 +291,15 @@ async function play(run) {
   small = all.size <= 12;
   for (const place of PLACES) { panel(place).classList.remove("off"); panel(place).querySelector(".cells").replaceChildren(); }
   draw(small ? keys : all);
+  document.getElementById("log").replaceChildren();
   skip.hidden = false;
 
   // A long run gets about 12 seconds in total. In a short one, every step gets time to be read.
   const quick = run.frames.length > 60;
   for (const frame of run.frames) {
     const told = !frame.kind || frame.kind === "issue";
-    const ms = quick ? (told && run.frames.length < 250 ? 2200 : 12000 / run.frames.length) : told || frame.kind === "down" || frame.kind === "up" ? 2200 : 1300;
+    const ms = quick ? (told && run.frames.length < 250 ? 2200 : 12000 / run.frames.length)
+      : told || frame.kind === "down" || frame.kind === "up" ? 2200 : frame.count ? 1200 : 750;
     caption.textContent = frame.text;
     caption.classList.toggle("bad", Boolean(frame.trouble) || frame.kind === "down" || frame.kind === "issue");
     mark(frame);
@@ -245,6 +310,8 @@ async function play(run) {
     const changed = apply(frame.changes);
     changed.forEach(key => touched.add(key));
     draw(changed);
+    drawTables(frame.tables);
+    addToLog(frame);
     if (!skipping) await pause(frame.kind === "call" && !quick ? ms * 0.4 : ms);
   }
   skip.hidden = true;

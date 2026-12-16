@@ -1,10 +1,14 @@
 """Run: uv run live_demo.py   then open http://127.0.0.1:8000
 A page with buttons. Each button runs the real sync, records every step, and plays it back.
-The time and the numbers at the end come from that run."""
+
+The page makes nothing up. Every step holds the API call that was made, the status that came back,
+what pull() and push() returned, and what was in the three places and in our tables at that moment.
+Only the trouble is made on purpose, and the waits are written down instead of waited."""
 import calendar
 import json
 import random
 import time
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -44,7 +48,9 @@ class Simulation:
         self.calls, self.edits, self.waited, self.seconds = {"salesforce": 0, "netsuite": 0}, 0, 0, 0
         self.trouble = lambda app, way: None   # a scenario can make calls fail
         for engine, fake in zip(self.engines, (self.sf, self.ns)):
-            engine.connector.caller.request = self._recorded(engine.app, fake.request)
+            engine.connector.caller.request = self._recorded_call(engine.app, fake.request)
+            engine.pull = self._recorded_step(f"Pull from {NAMES[engine.app]}", "read our bookmark", engine.pull)
+            engine.push = self._recorded_step(f"Push to {NAMES[engine.app]}", "read our notes", engine.push)
         self.start = self._changes()
 
     # ---------- what people do ----------
@@ -83,50 +89,76 @@ class Simulation:
         sync(self.engines)
         self.now += 5
 
+    def sent(self, *apps):
+        """How many contacts we sent so far, counted from the calls we made."""
+        return sum(f["count"] for f in self.frames if f.get("way") == "write" and f["app"] in (apps or NAMES))
+
     # ---------- the recording ----------
 
     def say(self, text, **more):
-        """Record one step: a line of text, and what changed in the three places."""
-        self.frames.append({"text": text, "changes": self._changes(), **more})
+        """Record one step: a line of text, what changed in the three places, and our tables."""
+        self.frames.append({"text": text, "changes": self._changes(), "tables": self._tables(), **more})
+
+    @contextmanager
+    def _not_timed(self):
+        start = time.perf_counter()
+        yield
+        self.recording_time += time.perf_counter() - start
 
     def _finish_last_step(self):
         """What we read from an app is saved in Postgres after the call. Show it in the same step."""
         for place, cells in self._changes().items():
             self.frames[-1]["changes"][place].update(cells)
+        self.frames[-1]["tables"] = self._tables()
 
     def _wait(self, seconds):
-        self.waited += seconds
-        self.say(f"Wait {seconds:.1f} seconds, then try again", kind="wait")
+        with self._not_timed():
+            self.waited += seconds
+            self.say(f"Wait {seconds:.1f} seconds, then try again", kind="wait")
 
-    def _recorded(self, app, request):
-        """The app's own request function, plus trouble when the scenario wants it, plus recording."""
+    def _recorded_step(self, name, first, step):
+        """pull() or push() of the engine, plus a record of what it returned."""
+        def run():
+            with self._not_timed():
+                self._finish_last_step()
+                self.say(f"{name}: {first}", kind="start")
+            did = step()
+            with self._not_timed():
+                self._finish_last_step()
+                counts = ", ".join(f"{n} {what}" for what, n in did.items() if n and what not in ("api_calls", "stopped"))
+                stopped = did["stopped"] != "caught up"
+                news = [counts] if counts else [] if stopped else ["no news"]
+                self.say(f"{name}: " + ". ".join(news + ([f"stopped, {did['stopped']}"] if stopped else [])),
+                         kind="step", trouble=stopped)
+            return did
+        return run
+
+    def _recorded_call(self, app, request):
+        """The app's own request function, plus trouble when the scenario wants it, plus a record of the call."""
         def call(method, path, params=None, body=None, headers=None):
+            with self._not_timed():
+                self._finish_last_step()
             way = "read" if path.endswith(("/suiteql", "/queryAll")) or "/query/" in path else "write"
-            start = time.perf_counter()
-            self._finish_last_step()
-            self.recording_time += time.perf_counter() - start
             trouble = self.trouble(app, way)
             answer = None
-            if trouble in (None, "lost"):
+            if trouble in (None, "lost"):   # in these two cases the call reaches the app
                 answer = request(method, path, params, body, headers)
                 self.calls[app] += 1
-            start = time.perf_counter()
-            self._record_call(app, way, trouble, body, answer)
-            self.recording_time += time.perf_counter() - start
             if trouble == "busy":
-                return 429, {}, None
-            if trouble:
+                answer = 429, {}, None
+            with self._not_timed():
+                self._record_call(app, way, trouble, method, path, body, answer)
+            if trouble in ("lost", "down"):
                 raise TimeoutError
             return answer
         return call
 
-    def _record_call(self, app, way, trouble, body, answer):
+    def _record_call(self, app, way, trouble, method, path, body, answer):
         name = NAMES[app]
         if way == "read":
-            count = len(answer[2].get("records", answer[2].get("items"))) if answer else 0
+            found = answer[2] if answer and answer[2] else {}
+            count = len(found.get("records", found.get("items", [])))
             text = f"Read {contacts(count)} from {name}"
-            if not count and not trouble:
-                return   # nothing new in this app, so there is nothing to show
         else:
             count = len(body["records"]) if body and "records" in body else 1
             text = f"Send {contacts(count)} to {name}"
@@ -134,7 +166,18 @@ class Simulation:
             text = {"lost": f"{name} saved {contacts(count)}, but its reply got lost",
                     "busy": f"{name} says: too many calls at once",
                     "down": f"{name} does not answer"}[trouble]
-        self.say(text, kind="call", app=app, way=way, trouble=trouble)
+        status = "no reply" if trouble in ("lost", "down") else answer[0]
+        self.say(text, kind="call", app=app, way=way, trouble=trouble, count=count,
+                 call=f"{method} {path}", status=status)
+
+    def _tables(self):
+        """Our own tables, as they are right now."""
+        ask = lambda query: self.app.execute(query).fetchall()
+        return {"notes": dict(ask("SELECT app, count(DISTINCT db_id) FROM changes GROUP BY app")),
+                "bookmark": ask("SELECT app, list, right(left(changed_at, 19), 8), app_id FROM bookmark ORDER BY app DESC, list"),
+                "conflicts": ask("SELECT db_id, field, kept, lost FROM conflicts ORDER BY ctid DESC LIMIT 3"),
+                "conflict_count": ask("SELECT count(*) FROM conflicts")[0][0],
+                "issues": ask("SELECT app, db_id, code, message FROM issues ORDER BY app DESC")}
 
     def _look(self):
         """What each place holds right now, read straight from it, without API calls."""
@@ -178,8 +221,10 @@ def three_people():
     s.edit("netsuite", 3, "LastName", "Finance")
     s.say("Someone in finance changes a name in NetSuite")
     s.sync()
-    s.say("Sync again. Our own changes come back, but they are not news")
+    s.say("Sync once more. Will our own changes go round in circles?")
+    first_round = s.sent()
     s.sync()
+    s.say(f"The second round sent {contacts(s.sent() - first_round)}")
     return s
 
 
@@ -204,7 +249,8 @@ def same_contact():
     s.edit("postgres", 1, "Phone", "555-APP")
     s.say("And the customer's app changes the phone of contact 1")
     s.sync()
-    s.say("Salesforce owns email, so its email wins. The phone is kept too. The lost email is saved in conflicts")
+    for field, kept, lost in s.app.execute("SELECT field, kept, lost FROM conflicts").fetchall():
+        s.say(f"Both changed the {field}. {kept} won, and {lost} is saved in conflicts")
     return s
 
 
@@ -215,7 +261,7 @@ def lost_reply():
     replies = iter(["lost"])
     s.trouble = lambda app, way: next(replies, None) if (app, way) == ("salesforce", "write") else None
     s.sync()
-    s.say(f"We sent them twice. Salesforce has {len(s._look()['salesforce'])}, not 6, because each one carries our key")
+    s.say(f"We sent {contacts(s.sent('salesforce'))} to Salesforce in total. It has {len(s._look()['salesforce'])}, so no copies")
     return s
 
 
@@ -229,7 +275,7 @@ def app_down():
     s.say("People keep working in Salesforce and Postgres")
     s.sync()
     waiting = s.app.execute("SELECT count(DISTINCT db_id) FROM changes WHERE app = 'netsuite'").fetchone()[0]
-    s.say(f"Salesforce and Postgres match. {contacts(waiting)} wait for NetSuite")
+    s.say(f"Waiting for NetSuite: {contacts(waiting)}")
     s.trouble = lambda app, way: None
     s.say("NetSuite is back", kind="up", app="netsuite")
     s.sync()
@@ -254,7 +300,7 @@ def bad_contact():
     s.say("The customer's app adds 200 contacts. One has a broken email")
     s.sync()
     refused = s.app.execute("SELECT count(DISTINCT db_id) FROM issues").fetchone()[0]
-    s.say(f"199 went in. {contacts(refused)} is in issues, with the reason", kind="issue")
+    s.say(f"Salesforce took {contacts(len(s._look()['salesforce']))}. In issues: {contacts(refused)}", kind="issue")
     s.edit("postgres", 77, "Email", "fixed@example.com")
     s.say("A person fixes the email")
     s.sync()
@@ -273,6 +319,9 @@ class Page(BaseHTTPRequestHandler):
             self._reply(404, "text/plain", b"not found")
 
     def do_POST(self):
+        # Only our own page may press the buttons. Without this, any website open in the browser could.
+        if self.headers["Host"] != f"127.0.0.1:{PORT}" or self.headers["Origin"] != f"http://127.0.0.1:{PORT}":
+            return self._reply(403, "text/plain", b"not allowed")
         scenario = SCENARIOS.get(self.path.removeprefix("/run/"))
         if not scenario:
             return self._reply(404, "text/plain", b"not found")
