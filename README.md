@@ -13,10 +13,65 @@ createdb stacksync_mini      # once; needs a local Postgres
 uv run step1_try_it.py
 uv run step2_try_it.py
 uv run step3_try_it.py
+uv run step5_problems.py     # breaks the sync in 8 ways on purpose
 psql stacksync_mini          # look at the tables the last demo left behind
 ```
 
 Our side is a real Postgres database. Only Salesforce is fake, and it keeps its own contacts in a small in-memory SQLite table so the two sides share nothing.
+
+## Hard questions: what is not built, why, and how I would build it
+
+This is a small version, made to show the hard parts of a sync. It has never run against a real Salesforce or NetSuite account, and it has no real users. The "how" answers below are plans, not things I have tested.
+
+**1. What if there are 10 million contacts?**
+- **Today:** tested with 100,000 on a laptop. The first pull took about 12 seconds and 50 calls. After that, one change costs one call, because we read only what changed. The fake has no network delay, so a real run would be slower.
+- **Why not more:** the hard part here is getting each change right. Size changes how we move the data, not those rules.
+- **How I would build it:** use Salesforce's Bulk API for the first big copy. Read the waiting changes in pages, because push now loads them all into memory at once.
+
+**2. How fast is it? Can it be faster?**
+- **Today:** it syncs when a script calls it. There is no timer yet.
+- **Why not:** a timer is easy to add, and running by hand lets me show one step at a time.
+- **How I would build it:** check often when data is changing and less often when it is quiet. [Stacksync's docs](https://docs.stacksync.com/connectors/salesforce/two-way-sync) describe the same idea. Each check costs at least one API call, so faster also means more calls.
+
+**3. What if the customer adds a new field?**
+- **Today:** we copy four fixed fields. A new field is ignored. If one of our four is removed, the sync stops with an error.
+- **Why not:** guessing can put the wrong data in the wrong place.
+- **How I would build it:** keep the field list in a table for each customer. Ask the app which fields it has, show new ones to the customer, and let them choose. If a field we use is gone, pause that sync and say why.
+
+**4. How would you run this for 1,000 companies?**
+- **Today:** one company, one worker.
+- **Why not:** it needs a job queue and safe storage for each customer's login, which would hide the sync rules I want to show.
+- **How I would build it:** give each company its own bookmark, notes and call limit. Put the syncs in a queue with many workers, but run only one worker per company and app at a time. One slow company then can't block the others.
+
+**5. How do you know a sync is stuck?**
+- **Today:** every run says what it did and why it stopped. `SELECT app, count(DISTINCT db_id) FROM changes GROUP BY app` shows how many rows are waiting, and `issues` shows what was refused.
+- **Why not more:** there is no server running all day, so there is nothing to send an alert.
+- **How I would build it:** save the time on each note. Alert when the oldest one is too old, when the bookmark stops moving while the app has changes, or when issues jump.
+
+**6. How do you do the first big copy without blocking live changes?**
+- **Today:** the first copy and later changes use the same code. If it stops, it goes on from the last saved page, but new changes wait until it is done.
+- **Why not:** one path is easier to trust, and it is fast enough at this size.
+- **How I would build it:** save the time first, then do the big copy on one path and live changes on another. The big copy must never write over a row that a live change has already updated.
+
+**7. What if both apps already have the same person?**
+- **Today:** we make two rows. We do not match people.
+- **Why not:** two people can share a name, and even an email. Joining the wrong two is worse than having two rows.
+- **How I would build it:** before the first sync, suggest pairs by email and let a person approve them.
+
+**8. Can it lose an edit?**
+- **Today:** yes, in two rare cases. First, Salesforce changes a field after our pull, and we push the same field. Second, every reply to a push is lost, the app edits that field again, and the next pull thinks our own first edit came from a sales rep. In the second case the lost value is saved in `conflicts`.
+- **Why not fixed:** no single save can cover two systems, so a small gap always stays.
+- **How I would make it smaller:** read the records again right before writing. Save what we are about to send, so we can recognise our own edit when it comes back.
+
+**9. Does stopping at 90% really keep calls for the other tools?**
+- **Today:** mostly. Each new run still makes one call to see if a new day has started, so many runs can slowly eat the last 10%.
+- **How I would build it:** save the time we hit the limit, and wait longer between those checks.
+
+**10. Can someone trick it with our label?** We put a key like `db-7` on contacts we create.
+- **Today:** a key counts only while we wait for the reply about that row. Someone who can edit that field and guesses the next number could still get their contact joined to our row.
+- **How I would build it:** let only the sync's own user edit that field, and use a long random key instead of the row number.
+
+**11. Who wrote this?** I built it on 16 December 2026 with AI help, to think through this problem.
 
 ## How step 1 works
 
@@ -136,7 +191,7 @@ Our side is a real Postgres database. Only Salesforce is fake, and it keeps its 
 - The first load uses the same REST query as a poll. Millions of rows would use Bulk API 2.0 and run beside live changes, not before them.
 - One tenant, one object, one worker, no queue. Order is free here because one loop applies records one at a time.
 - A single clock. In real life the two sides disagree by a little, so the wait would be a few seconds, not one.
-- It stops at the 403. A real sync reads `Sforce-Limit-Info` and slows down before the wall.
+- It stops at 90% of the daily calls. A real sync would slow down step by step before that.
 
 ### Questions a CTO may ask about step 2
 
@@ -197,7 +252,6 @@ Our side is a real Postgres database. Only Salesforce is fake, and it keeps its 
 
 - The trigger adds a small write to every change the customer's app makes. Logical replication (reading the Postgres WAL) avoids that, but needs extra rights and setup. Stacksync's docs list it as opt-in.
 - There is a gap between pull and push. If Salesforce changes a field after the pull (or in the second the pull left for later) and we push the same field, our value wins and nothing is logged, whoever owns the field.
-- Retries happen at once. A real system waits longer each time, plus a random bit.
 - One bad field holds back the whole row.
 - Every error except a lock counts as bad data. A real system needs a longer list of errors worth retrying.
 - A delete that beats an edit is not logged in `conflicts`.
