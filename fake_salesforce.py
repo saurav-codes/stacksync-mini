@@ -222,8 +222,11 @@ class FakeSalesforce:
                 return error("UNABLE_TO_LOCK_ROW", "unable to obtain exclusive access to this record", [])
             if values:
                 sets = ", ".join(f"{k} = ?" for k in values)
-                self.db.execute(f"UPDATE contact SET {sets}, LastModifiedDate = ?, SystemModstamp = ? WHERE Id = ?",
-                                [*values.values(), now, now, existing[0]])
+                try:
+                    self.db.execute(f"UPDATE contact SET {sets}, LastModifiedDate = ?, SystemModstamp = ? WHERE Id = ?",
+                                    [*values.values(), now, now, existing[0]])
+                except sqlite3.IntegrityError:
+                    return self._duplicate(values["External_Id__c"])
             return {"id": existing[0], "success": True, "errors": [], **({"created": False} if mode == "upsert" else {})}
 
         if not values.get("LastName"):
@@ -235,8 +238,13 @@ class FakeSalesforce:
                             (new_id, values.get("FirstName"), values["LastName"], values.get("Email"),
                              values.get("Phone"), values.get("External_Id__c"), now, now, now))
         except sqlite3.IntegrityError:
-            return error("DUPLICATE_VALUE", "duplicate value found: External_Id__c", ["External_Id__c"])
+            return self._duplicate(values["External_Id__c"])
         return {"id": new_id, "success": True, "errors": [], **({"created": True} if mode == "upsert" else {})}
+
+    def _duplicate(self, external_id):
+        holder = self.db.execute("SELECT Id FROM contact WHERE External_Id__c = ?", (external_id,)).fetchone()[0]
+        return error("DUPLICATE_VALUE", "duplicate value found: External_Id__c duplicates value on record"
+                     f" with id: {holder}", ["External_Id__c"])
 
     def _delete_many(self, ids, all_or_none):
         if len(ids) > MAX_COLLECTION:
