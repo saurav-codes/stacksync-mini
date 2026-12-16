@@ -7,7 +7,7 @@ requires-python = ">=3.13"
 dependencies = ["psycopg[binary]>=3.3.10"]
 
 [dependency-groups]
-dev = ["mypy", "ruff"]
+dev = ["mypy", "pyright", "ruff"]
 
 [build-system]
 requires = ["uv_build>=0.8,<1"]
@@ -21,8 +21,12 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["src"]
+mypy_path = "demos"
+files = ["src", "demos"]
 
-[[tool.mypy.overrides]]
-module = "stacksync_mini.fakes.*"   # stand-ins for other people's APIs
-ignore_errors = true
+
+[tool.pyright]
+include = ["src", "demos"]
+venvPath = "."
+venv = ".venv"
+typeCheckingMode = "standard"

@@ -92,7 +92,7 @@ q += " ORDER BY SystemModstamp, Id"
 print(sf.request("GET", f"{API}/query", params={"q": q})[2]["records"])
 
 title("10. Daily API allowance: every call counts, then HTTP 403")
-status = 200
+status, headers, body = sf.request("GET", f"{API}/limits")
 while status == 200:
     status, headers, body = sf.request("GET", f"{API}/limits")
 print(status, headers, body)

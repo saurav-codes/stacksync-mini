@@ -18,7 +18,7 @@ REST_SECONDS = 3600
 class SalesforceConnector:
     name = "salesforce"
     batch = 200  # the most that Salesforce takes in one call
-    lists = ("contacts",)  # deleted contacts are in the same list, with a flag
+    lists: tuple[str, ...] = ("contacts",)  # deleted contacts are in the same list, with a flag
 
     def __init__(
         self, app: FakeSalesforce, clock: Callable[[], int], page_size: int = 2000, **options: Any

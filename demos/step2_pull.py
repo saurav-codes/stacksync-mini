@@ -1,7 +1,9 @@
 """Run: uv run demos/step2_pull.py
 Shows the pull half of the sync: Salesforce -> Postgres."""
 
-from common import Clock, title
+from typing import Any, LiteralString
+
+from common import Clock, one_value, title
 
 from stacksync_mini.connectors.salesforce import SalesforceConnector
 from stacksync_mini.database import reset_tables
@@ -9,7 +11,7 @@ from stacksync_mini.engine import SyncEngine
 from stacksync_mini.fakes.salesforce import FakeSalesforce
 
 
-def rows(engine, where="true"):
+def rows(engine: SyncEngine, where: LiteralString = "true") -> list[Any]:
     return engine.db.execute(
         f"SELECT id, first_name, last_name, phone, deleted FROM contacts WHERE {where}"
     ).fetchall()
@@ -39,14 +41,14 @@ print(
     "rows in database:",
     len(rows(engine)),
     "| id_map rows:",
-    engine.db.execute("SELECT count(*) FROM id_map").fetchone()[0],
+    one_value(engine.db.execute("SELECT count(*) FROM id_map")),
 )
 
 title("3. Nothing changed: one cheap call, no writes")
 print(engine.pull())
 
 title("4. A sales rep edits a contact in Salesforce")
-sf_id, db_id = engine.db.execute("SELECT app_id, db_id FROM id_map WHERE db_id = 7").fetchone()
+sf_id = one_value(engine.db.execute("SELECT app_id FROM id_map WHERE db_id = 7"))
 sf.admin_user_edit(sf_id, Phone="555-NEW")
 clock.now += 5
 print(engine.pull())
@@ -66,7 +68,7 @@ print(engine.pull())
 print("database row:", rows(engine, "id = 7"))
 
 title("7. An edit in the current second waits one pull, so same-second rows are never skipped")
-other = engine.db.execute("SELECT app_id FROM id_map WHERE db_id = 8").fetchone()[0]
+other = one_value(engine.db.execute("SELECT app_id FROM id_map WHERE db_id = 8"))
 sf.admin_user_edit(other, Phone="555-LATE")
 print("same second:", engine.pull())
 clock.now += 1

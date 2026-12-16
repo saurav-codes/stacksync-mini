@@ -26,6 +26,10 @@ import random
 import re
 import sqlite3
 import time
+from collections.abc import Callable, Iterable
+from typing import Any
+
+from stacksync_mini.calls import Reply
 
 API = "/services/data/v62.0"
 MAX_COLLECTION = 200  # Salesforce: a collection call takes at most 200 records
@@ -44,10 +48,12 @@ FIELDS = [
     "LastModifiedDate",
     "SystemModstamp",
 ]
+type Record = dict[str, Any]
+
 BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 
-def make_id(n):
+def make_id(n: int) -> str:
     """15 case-sensitive characters, then 3 checksum characters.
     The checksum lets case-insensitive tools (Excel, some databases) tell Ids apart."""
     body = ""
@@ -67,17 +73,22 @@ def to_api_time(seconds: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S.000+0000", time.gmtime(seconds))
 
 
-def from_soql_time(text):
-    m = re.match(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)", text)
-    return calendar.timegm(tuple(int(x) for x in m.groups()))
+def from_soql_time(text: str) -> int:
+    return calendar.timegm(time.strptime(text[:19], "%Y-%m-%dT%H:%M:%S"))
 
 
-def error(code, message, fields=()):
+def error(code: str, message: str, fields: Iterable[str] = ()) -> dict[str, Any]:
     return {"success": False, "errors": [{"statusCode": code, "message": message, "fields": list(fields)}]}
 
 
 class FakeSalesforce:
-    def __init__(self, daily_limit=15000, lock_error_rate=0.0, seed=1, clock=None):
+    def __init__(
+        self,
+        daily_limit: int = 15000,
+        lock_error_rate: float = 0.0,
+        seed: int = 1,
+        clock: Callable[[], int] | None = None,
+    ) -> None:
         self.db = sqlite3.connect(":memory:")
         self.db.execute("""CREATE TABLE contact (
             Id TEXT PRIMARY KEY, FirstName TEXT, LastName TEXT, Email TEXT, Phone TEXT,
@@ -87,11 +98,19 @@ class FakeSalesforce:
         self.daily_limit, self.used = daily_limit, 0
         self.lock_error_rate, self.rng = lock_error_rate, random.Random(seed)
         self.clock = clock or (lambda: int(time.time()))
-        self.saved_queries = {}  # query locator -> full result list, for nextRecordsUrl
+        # For nextRecordsUrl: query locator -> the full result list and the page size.
+        self.saved_queries: dict[str, tuple[list[Record], int]] = {}
 
     # ---------- the API: one method, shaped like HTTP ----------
 
-    def request(self, method, path, params=None, body=None, headers=None):
+    def request(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Reply:
         """Returns (status, headers, json). Every call uses one request from the daily allowance."""
         if self.used >= self.daily_limit:
             return (
@@ -101,6 +120,8 @@ class FakeSalesforce:
             )
         self.used += 1
         params, body, headers = params or {}, body or {}, headers or {}
+        status: int
+        data: Any
         route = path[len(API) :] if path.startswith(API) else path
 
         if method == "GET" and route in ("/query", "/queryAll"):
@@ -127,13 +148,13 @@ class FakeSalesforce:
             )
         return status, self._limit_header(), data
 
-    def _limit_header(self):
+    def _limit_header(self) -> dict[str, str]:
         # The real API sends this on every response so clients can slow down early.
         return {"Sforce-Limit-Info": f"api-usage={self.used}/{self.daily_limit}"}
 
     # ---------- reads ----------
 
-    def _query(self, soql, include_deleted, headers):
+    def _query(self, soql: str, include_deleted: bool, headers: dict[str, str]) -> tuple[int, Any]:
         # The optional OR (...) part is the sync's bookmark: "everything after this timestamp and Id".
         m = re.fullmatch(
             r"SELECT (.+) FROM Contact(?: WHERE SystemModstamp (>=|>) (\S+)"
@@ -160,7 +181,8 @@ class FakeSalesforce:
                     "message": f"No such column '{unknown[0]}' on entity 'Contact'",
                 }
             ]
-        where, args = [], []
+        where: list[str] = []
+        args: list[int | str] = []
         if not include_deleted:
             where.append("IsDeleted = 0")  # /query hides deleted rows, /queryAll does not
         if m.group(4):
@@ -182,13 +204,13 @@ class FakeSalesforce:
         self.saved_queries[locator] = (records, size)
         return 200, self._page(locator, 0)
 
-    def _next_page(self, locator_and_offset):
+    def _next_page(self, locator_and_offset: str) -> tuple[int, Any]:
         locator, offset = locator_and_offset.rsplit("-", 1)
         if locator not in self.saved_queries:
             return 400, [{"errorCode": "INVALID_QUERY_LOCATOR", "message": "invalid query locator"}]
         return 200, self._page(locator, int(offset))
 
-    def _page(self, locator, offset):
+    def _page(self, locator: str, offset: int) -> dict[str, Any]:
         # This mock freezes the result list when the query runs and hands it out page by page.
         records, size = self.saved_queries[locator]
         page = {
@@ -200,7 +222,7 @@ class FakeSalesforce:
             page["nextRecordsUrl"] = f"{API}/query/{locator}-{offset + size}"
         return page
 
-    def _record(self, row, fields):
+    def _record(self, row: tuple[Any, ...], fields: list[str]) -> dict[str, Any]:
         r = dict(
             zip(
                 [
@@ -223,13 +245,13 @@ class FakeSalesforce:
         r["IsDeleted"] = bool(r["IsDeleted"])
         for t in ("CreatedDate", "LastModifiedDate", "SystemModstamp"):
             r[t] = to_api_time(r[t])
-        out = {"attributes": {"type": "Contact", "url": f"{API}/sobjects/Contact/{r['Id']}"}}
+        out: dict[str, Any] = {"attributes": {"type": "Contact", "url": f"{API}/sobjects/Contact/{r['Id']}"}}
         out.update({f: r[f] for f in fields})
         return out
 
     # ---------- writes ----------
 
-    def _write_many(self, records, all_or_none, mode):
+    def _write_many(self, records: list[Record], all_or_none: bool, mode: str) -> tuple[int, Any]:
         if len(records) > MAX_COLLECTION:
             return 400, [
                 {
@@ -240,7 +262,7 @@ class FakeSalesforce:
         results = [self._write_one(rec, mode) for rec in records]
         return 200, self._finish(results, all_or_none, keep_id=(mode == "update"))
 
-    def _finish(self, results, all_or_none, keep_id):
+    def _finish(self, results: list[Record], all_or_none: bool, keep_id: bool) -> list[Record]:
         """allOrNone = false: keep what worked. allOrNone = true: one failure undoes the whole call.
         A rolled-back update still reports its Id. A rolled-back create has none: the record never existed."""
         if all_or_none and not all(r["success"] for r in results):
@@ -261,7 +283,7 @@ class FakeSalesforce:
         self.db.commit()
         return results
 
-    def _write_one(self, rec, mode):
+    def _write_one(self, rec: dict[str, Any], mode: str) -> dict[str, Any]:
         # Salesforce trims spaces at both ends of a text value before saving it.
         values = {
             k: v.strip() if isinstance(v, str) else v for k, v in rec.items() if k not in ("attributes", "Id")
@@ -344,7 +366,7 @@ class FakeSalesforce:
             **({"created": True} if mode == "upsert" else {}),
         }
 
-    def _duplicate(self, external_id):
+    def _duplicate(self, external_id: str) -> dict[str, Any]:
         holder = self.db.execute(
             "SELECT Id FROM contact WHERE External_Id__c = ?", (external_id,)
         ).fetchone()[0]
@@ -354,7 +376,7 @@ class FakeSalesforce:
             ["External_Id__c"],
         )
 
-    def _delete_many(self, ids, all_or_none):
+    def _delete_many(self, ids: list[str], all_or_none: bool) -> tuple[int, Any]:
         if len(ids) > MAX_COLLECTION:
             return 400, [
                 {
@@ -362,7 +384,8 @@ class FakeSalesforce:
                     "message": "record limit reached. cannot submit more than 200 records into this call",
                 }
             ]
-        now, results = self.clock(), []
+        now = self.clock()
+        results: list[Record] = []
         for i in ids:
             found = self.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (i,)).fetchone()
             if not found:
@@ -378,7 +401,7 @@ class FakeSalesforce:
 
     # ---------- not API: things people and automation do inside Salesforce ----------
 
-    def admin_seed(self, n, first_external_id=1):
+    def admin_seed(self, n: int, first_external_id: int = 1) -> None:
         """Bulk-load n contacts in one go, like a data import. They all share one timestamp."""
         now = self.clock()
         for i in range(n):
@@ -400,7 +423,7 @@ class FakeSalesforce:
             )
         self.db.commit()
 
-    def admin_user_edit(self, record_id, **values):
+    def admin_user_edit(self, record_id: str, **values: str | None) -> None:
         """A sales rep edits a record in the Salesforce UI. Uses no API calls."""
         now = self.clock()
         sets = ", ".join(f"{k} = ?" for k in values)
@@ -410,7 +433,7 @@ class FakeSalesforce:
         )
         self.db.commit()
 
-    def admin_automation_touch(self, record_id):
+    def admin_automation_touch(self, record_id: str) -> None:
         """A background process changes the row: SystemModstamp moves, LastModifiedDate does not.
         This is why a sync polls SystemModstamp."""
         self.db.execute("UPDATE contact SET SystemModstamp = ? WHERE Id = ?", (self.clock(), record_id))

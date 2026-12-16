@@ -1,7 +1,9 @@
 """Run: uv run demos/step3_push.py
 Shows the push half and what makes the sync two-way: no bouncing back, conflicts, retries, issues."""
 
-from common import Clock, title
+from typing import Any
+
+from common import Clock, edit_row, one_value, title
 
 from stacksync_mini.connectors.salesforce import SalesforceConnector
 from stacksync_mini.database import connect, reset_tables
@@ -9,26 +11,20 @@ from stacksync_mini.engine import SyncEngine
 from stacksync_mini.fakes.salesforce import FakeSalesforce
 
 
-def pull():
+def pull() -> None:
     clock.now += 5  # pull() leaves rows from the current second for later
     print("pull:", engine.pull())
 
 
-def push():
+def push() -> None:
     print("push:", engine.push())
 
 
-def edit(db_id, **values):
-    """The customer's app changes a row in its own database."""
-    sets = ", ".join(f"{k} = %s" for k in values)
-    app.execute(f"UPDATE contacts SET {sets} WHERE id = %s", [*values.values(), db_id])
+def sf_id(db_id: int) -> Any:
+    return one_value(engine.db.execute("SELECT app_id FROM id_map WHERE db_id = %s", (db_id,)))
 
 
-def sf_id(db_id):
-    return engine.db.execute("SELECT app_id FROM id_map WHERE db_id = %s", (db_id,)).fetchone()[0]
-
-
-def show(db_id):
+def show(db_id: int) -> None:
     """Look straight into both databases, without using API calls."""
     print(
         "  database:  ",
@@ -56,7 +52,7 @@ app.cursor().executemany(
     [("App", str(i), f"app{i}@example.com", f"555-{i:04d}") for i in range(1, 451)],
 )
 push()
-print("contacts in Salesforce:", sf.db.execute("SELECT count(*) FROM contact").fetchone()[0])
+print("contacts in Salesforce:", one_value(sf.db.execute("SELECT count(*) FROM contact")))
 
 title("2. No bouncing back, push then pull: our own 450 writes come back and are skipped")
 pull()
@@ -71,22 +67,22 @@ show(1)
 
 title("4. 40 rows edited while Salesforce has lock errors: only the locked ones are retried")
 for db_id in range(101, 141):
-    edit(db_id, phone="555-MOVED")
+    edit_row(app, db_id, phone="555-MOVED")
 sf.lock_error_rate = 0.3
 push()
 sf.lock_error_rate = 0.0
 print(
     "rows with the new phone in Salesforce:",
-    sf.db.execute("SELECT count(*) FROM contact WHERE Phone = '555-MOVED'").fetchone()[0],
+    one_value(sf.db.execute("SELECT count(*) FROM contact WHERE Phone = '555-MOVED'")),
 )
 
 title("5. Bad data becomes an issue once, and goes out again after it is fixed")
-edit(2, email="not-an-email")
+edit_row(app, 2, email="not-an-email")
 push()
 print("issues:", engine.db.execute("SELECT db_id, code, message FROM issues").fetchall())
 print("push again, row not fixed:")
 push()
-edit(2, email="fixed@example.com")
+edit_row(app, 2, email="fixed@example.com")
 print("push again, row fixed:")
 push()
 print("issues:", engine.db.execute("SELECT * FROM issues").fetchall())
@@ -94,14 +90,14 @@ print("issues:", engine.db.execute("SELECT * FROM issues").fetchall())
 title("6. Both sides edit the same contact, different fields: both edits survive")
 pull()  # first take in our own writes from steps 4 and 5
 sf.admin_user_edit(sf_id(3), Email="rep@example.com")
-edit(3, phone="555-APP")
+edit_row(app, 3, phone="555-APP")
 pull()
 push()
 show(3)
 
 title("7. Both sides edit the same fields: Salesforce owns Email, the database owns Phone")
 sf.admin_user_edit(sf_id(4), Email="rep@example.com", Phone="555-REP")
-edit(4, email="app@example.com", phone="555-APP")
+edit_row(app, 4, email="app@example.com", phone="555-APP")
 pull()
 push()
 show(4)
@@ -114,11 +110,11 @@ title(
     " and our own delete is skipped when it comes back"
 )
 gone = sf_id(5)
-edit(5, deleted=True)
+edit_row(app, 5, deleted=True)
 push()
 print(
     "IsDeleted in Salesforce:",
-    sf.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (gone,)).fetchone()[0],
+    one_value(sf.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (gone,))),
 )
 pull()
 
@@ -129,7 +125,7 @@ print("changes table:", engine.db.execute("SELECT * FROM changes").fetchall())
 push()
 print(
     "IsDeleted in Salesforce:",
-    sf.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (gone,)).fetchone()[0],
+    one_value(sf.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (gone,))),
 )
 
 title("10. Nothing left to do on either side")

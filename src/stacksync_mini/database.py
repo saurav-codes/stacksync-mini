@@ -9,6 +9,7 @@ conflicts    the value that lost when both sides changed the same field
 """
 
 import psycopg
+from psycopg import sql
 
 DATABASE = "dbname=stacksync_mini"
 
@@ -58,9 +59,12 @@ def connect() -> psycopg.Connection:
 
 def reset_tables(*apps: str) -> None:
     """Start from empty tables. Only the demos do this."""
-    names = ", ".join(f"'{app}'" for app in apps)
+    names = sql.SQL(", ").join(sql.Literal(app) for app in apps)
+    trigger = sql.SQL(
+        "CREATE TRIGGER log_change AFTER INSERT OR UPDATE OR DELETE ON contacts"
+        " FOR EACH ROW EXECUTE FUNCTION log_change({})"
+    ).format(names)
     with connect() as db:
         db.execute(TABLES)
         # Postgres runs log_change after every change to contacts, no matter who made it.
-        db.execute(f"""CREATE TRIGGER log_change AFTER INSERT OR UPDATE OR DELETE ON contacts
-                       FOR EACH ROW EXECUTE FUNCTION log_change({names})""")
+        db.execute(trigger)

@@ -2,9 +2,11 @@
 Salesforce <-> Postgres <-> NetSuite. Postgres sits in the middle."""
 
 import random
+from typing import Any
 
-from common import Clock, title
+from common import Clock, one_value, print_wait, title
 
+from stacksync_mini.calls import Reply
 from stacksync_mini.connectors.netsuite import NetSuiteConnector
 from stacksync_mini.connectors.salesforce import SalesforceConnector
 from stacksync_mini.database import connect, reset_tables
@@ -15,16 +17,18 @@ from stacksync_mini.fakes.salesforce import FakeSalesforce
 random.seed(1)  # waits have a random part. This gives the same waits every time we run the demo.
 
 
-def sync_all():
+def sync_all() -> None:
     clock.now += 5
     for engine, step, did in sync([salesforce, netsuite]):
         print(f"  {step} {engine.app}:", {what: n for what, n in did.items() if n})  # zeros are left out
     clock.now += 5
 
 
-def show(db_id):
+def show(db_id: int) -> None:
     """Look straight into all three places, without API calls."""
-    ids = dict(app.execute("SELECT app, app_id FROM id_map WHERE db_id = %s", (db_id,)).fetchall())
+    ids: dict[str, str] = dict(
+        app.execute("SELECT app, app_id FROM id_map WHERE db_id = %s", (db_id,)).fetchall()
+    )
     print(f"  contact {db_id}")
     print(
         "    Salesforce:",
@@ -47,18 +51,17 @@ def show(db_id):
     )
 
 
-def id_in(engine, db_id):
-    return app.execute(
-        "SELECT app_id FROM id_map WHERE app = %s AND db_id = %s", (engine.app, db_id)
-    ).fetchone()[0]
+def id_in(engine: SyncEngine, db_id: int) -> Any:
+    return one_value(
+        app.execute("SELECT app_id FROM id_map WHERE app = %s AND db_id = %s", (engine.app, db_id))
+    )
 
 
 clock = Clock()
 sf, ns = FakeSalesforce(clock=clock), FakeNetSuite(clock=clock)
 reset_tables("salesforce", "netsuite")
-no_wait = {"sleep": lambda seconds: print(f"    wait {seconds:.1f} seconds (we only print it)")}
-salesforce = SyncEngine(SalesforceConnector(sf, clock, **no_wait))
-netsuite = SyncEngine(NetSuiteConnector(ns, clock, **no_wait))
+salesforce = SyncEngine(SalesforceConnector(sf, clock, sleep=print_wait))
+netsuite = SyncEngine(NetSuiteConnector(ns, clock, sleep=print_wait))
 app = connect()  # the customer's app: its own connection to Postgres
 
 title("1. Three contacts in Salesforce. They reach Postgres, then NetSuite")
@@ -86,12 +89,12 @@ app.execute("INSERT INTO contacts (first_name, last_name) SELECT 'New', n::text 
 ns.concurrency_error_rate = 0.4
 sync_all()
 ns.concurrency_error_rate = 0.0
-print("  contacts in NetSuite:", ns.db.execute("SELECT count(*) FROM contact").fetchone()[0])
+print("  contacts in NetSuite:", one_value(ns.db.execute("SELECT count(*) FROM contact")))
 
 title("6. NetSuite is down. Salesforce and Postgres keep working")
 
 
-def down(*call):
+def down(*call: Any) -> Reply:
     raise TimeoutError
 
 
@@ -101,7 +104,7 @@ sync_all()
 show(3)
 print(
     "  rows waiting for NetSuite:",
-    app.execute("SELECT count(DISTINCT db_id) FROM changes WHERE app = 'netsuite'").fetchone()[0],
+    one_value(app.execute("SELECT count(DISTINCT db_id) FROM changes WHERE app = 'netsuite'")),
 )
 print("NetSuite is back:")
 netsuite.connector.caller.request = ns.request
@@ -113,7 +116,7 @@ ns.admin_user_edit(None, firstName="Cher", subsidiary={"id": "1"})
 sync_all()
 print("  issues:", app.execute("SELECT app, db_id, code FROM issues").fetchall())
 print("Someone adds the last name in NetSuite:")
-new_id = ns.db.execute("SELECT id FROM contact WHERE firstname = 'Cher'").fetchone()[0]
+new_id = one_value(ns.db.execute("SELECT id FROM contact WHERE firstname = 'Cher'"))
 ns.admin_user_edit(new_id, lastName="Sarkisian")
 sync_all()
 print("  issues:", app.execute("SELECT app, db_id, code FROM issues").fetchall())
@@ -125,5 +128,5 @@ sync_all()
 show(2)
 print(
     "  Postgres still has the row, marked deleted:",
-    app.execute("SELECT deleted FROM contacts WHERE id = 2").fetchone()[0],
+    one_value(app.execute("SELECT deleted FROM contacts WHERE id = 2")),
 )

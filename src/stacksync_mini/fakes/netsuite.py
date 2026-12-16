@@ -26,6 +26,10 @@ import random
 import re
 import sqlite3
 import time
+from collections.abc import Callable
+from typing import Any
+
+from stacksync_mini.calls import Reply
 
 HOST = "https://demo123.suitetalk.api.netsuite.com"
 SUITEQL, CONTACT = "/services/rest/query/v1/suiteql", "/services/rest/record/v1/contact"
@@ -44,7 +48,7 @@ DELETIONS = (
 )
 
 
-def error(status, code, detail, **extra):
+def error(status: int, code: str, detail: str, **extra: Any) -> Reply:
     """Every NetSuite error has this shape. The useful code is inside o:errorDetails."""
     return (
         status,
@@ -60,7 +64,9 @@ def error(status, code, detail, **extra):
 
 
 class FakeNetSuite:
-    def __init__(self, concurrency_error_rate=0.0, seed=1, clock=None):
+    def __init__(
+        self, concurrency_error_rate: float = 0.0, seed: int = 1, clock: Callable[[], int] | None = None
+    ) -> None:
         self.db = sqlite3.connect(":memory:")
         # AUTOINCREMENT: ids are numbers that only go up, and a deleted id is never used again.
         self.db.execute("""CREATE TABLE contact (id INTEGER PRIMARY KEY AUTOINCREMENT, firstname TEXT,
@@ -79,8 +85,16 @@ class FakeNetSuite:
 
     # ---------- the API: one method, shaped like HTTP ----------
 
-    def request(self, method, path, params=None, body=None, headers=None):
+    def request(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> Reply:
         """Returns (status, headers, json)."""
+        params, body, headers = params or {}, body or {}, headers or {}
         # The real limit counts calls running at once. This fake runs one at a time, so it rolls dice.
         if self.rng.random() < self.concurrency_error_rate:
             return error(
@@ -90,22 +104,22 @@ class FakeNetSuite:
                 **{"o:errorCode": "USER_ERROR"},
             )
         if method == "POST" and path == SUITEQL:
-            return self._suiteql(body["q"], params or {}, headers or {})
+            return self._suiteql(body["q"], params, headers)
         ref = re.fullmatch(CONTACT + r"/(?:eid:([\w-]+)|(\d+))", path)
         if not ref or method not in ("PUT", "PATCH", "DELETE") or (method == "PUT" and not ref[1]):
             return error(400, "INVALID_REQUEST", "The request could not be understood by the server.")
         column, key = ("externalid", ref[1]) if ref[1] else ("id", int(ref[2]))
         found = self.db.execute(f"SELECT id FROM contact WHERE {column} = ?", (key,)).fetchone()
         if method == "PUT":  # upsert: create or update. The answer does not say which one happened.
-            return self._save(found and found[0], {**(body or {}), "externalId": key})
+            return self._save(found and found[0], {**body, "externalId": key})
         if not found:
             return error(404, "NONEXISTENT_ID", "Record does not exist.")
         if method == "PATCH":
-            return self._save(found[0], body or {})
+            return self._save(found[0], body)
         self.admin_user_delete(found[0])
         return 204, {}, None
 
-    def _suiteql(self, q, params, headers):
+    def _suiteql(self, q: str, params: dict[str, Any], headers: dict[str, str]) -> Reply:
         # Not settled by the docs: the error codes for a missing header, a bad page or a bad query.
         if headers.get("Prefer") != "transient":
             return error(400, "INVALID_REQUEST", "The header Prefer: transient is required.")
@@ -125,7 +139,7 @@ class FakeNetSuite:
             return error(400, "INVALID_REQUEST", f"Invalid query: {e}")
         # Each page runs the query again, so a row that changes between two pages can be missed.
         # Not settled by the docs: whether the real pages move like this too.
-        items = [
+        items: list[dict[str, Any]] = [
             {"links": [], **{n: self._print(n, v) for n, v in zip(names, row, strict=True)}}
             for row in rows[offset : offset + limit]
         ]
@@ -142,21 +156,20 @@ class FakeNetSuite:
             },
         )
 
-    def _print(self, name, value):
+    def _print(self, name: str, value: Any) -> str | None:
         if name in ("lastmodifieddate", "deleteddate") and isinstance(value, int):
             return "{1}/{2}/{0}".format(*time.gmtime(value))  # month/day/year, as in the docs example
         # Ids come back as text. Compare them as numbers, because "10" sorts before "9" as text.
         # Not settled by the docs: one page shows numbers as text, another does not. Empty columns: null here.
         return None if value is None else str(value)
 
-    def _save(self, record_id, body):
+    def _save(self, record_id: int | str | None, body: dict[str, Any]) -> Reply:
         """Create when record_id is None, else update. Fields left out stay the same, null clears one."""
         # A wrong field name is ignored: the real API only warns in a header by default.
         new = {k.lower(): body[k] for k in WRITABLE if k in body}
         if new.get("subsidiary"):
-            new["subsidiary"] = str(
-                new["subsidiary"]["id"]
-            )  # a link to another record is sent as {"id": "1"}
+            # A link to another record is sent as {"id": "1"}.
+            new["subsidiary"] = str(new["subsidiary"]["id"])
         needed = ("firstname", "lastname", "subsidiary")
         old = self.db.execute(
             f"SELECT {', '.join(needed)} FROM contact WHERE id = ?", (record_id,)
@@ -183,16 +196,15 @@ class FakeNetSuite:
                 record_id = self.db.execute(
                     f"INSERT INTO contact ({', '.join(new)}) VALUES ({marks})", list(new.values())
                 ).lastrowid
-        except (
-            sqlite3.IntegrityError
-        ):  # another contact has this external id. Not settled by the docs: the code.
+        except sqlite3.IntegrityError:
+            # Another contact has this external id. Not settled by the docs: the code.
             return error(400, "DUP_RCRD", "This record already exists")
         # The docs show Location for create and PATCH. For PUT it is not settled, so we assume the same.
         return 204, {"Location": f"{HOST}{CONTACT}/{record_id}"}, None
 
     # ---------- not API: things people do inside NetSuite ----------
 
-    def admin_seed(self, n, first_external_id=1):
+    def admin_seed(self, n: int, first_external_id: int = 1) -> None:
         """Load n contacts in one go, like a CSV import. They all share one timestamp."""
         for k in range(first_external_id, first_external_id + n):
             self._save(
@@ -207,11 +219,11 @@ class FakeNetSuite:
                 },
             )
 
-    def admin_user_edit(self, record_id, **values):
+    def admin_user_edit(self, record_id: int | str | None, **values: Any) -> Reply:
         """Someone edits a contact in the NetSuite screen. Field names are the REST ones, like firstName."""
         return self._save(record_id, values)
 
-    def admin_user_delete(self, record_id):
+    def admin_user_delete(self, record_id: int | str) -> None:
         """The row goes away for good. deletedrecord keeps the id, but not our external id."""
         self.db.execute(
             "INSERT INTO deletedrecord SELECT id, 'contact', trim(coalesce(firstname, '') || ' ' ||"

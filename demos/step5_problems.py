@@ -2,9 +2,12 @@
 Breaks the sync in 8 ways, on purpose, and shows how it gets back on its feet."""
 
 import random
+from collections.abc import Callable
+from typing import Any
 
-from common import Clock
+from common import Clock, edit_row, one_value, print_wait
 
+from stacksync_mini.calls import Reply
 from stacksync_mini.connectors.salesforce import SalesforceConnector
 from stacksync_mini.database import connect, reset_tables
 from stacksync_mini.engine import SyncEngine
@@ -13,44 +16,51 @@ from stacksync_mini.fakes.salesforce import FakeSalesforce
 random.seed(1)  # waits have a random part. This gives the same waits every time we run the demo.
 
 
-def problem(title, wrong, does, **switches):
+def problem(title: str, wrong: str, does: str, daily_limit: int = 15000) -> None:
     """Print the story, then start clean: empty tables, a new Salesforce, a new sync."""
     global clock, sf, engine, app
     print(f"\n=== {title} ===\nGoes wrong: {wrong}\nSync does:  {does}")
     clock = Clock()
-    sf = FakeSalesforce(clock=clock, **switches)
+    sf = FakeSalesforce(clock=clock, daily_limit=daily_limit)
     reset_tables("salesforce")
     engine = new_engine()
-    app = connect()  # the customer's app: its own connection to Postgres
+    app = connect()
 
 
-def new_engine():
+def new_engine() -> SyncEngine:
     return SyncEngine(
         SalesforceConnector(
             sf,
             clock,
             page_size=200,
-            sleep=lambda seconds: print(f"    wait {seconds:.1f} seconds (we only print it)"),
+            sleep=print_wait,
         )
     )
 
 
-def use(request):
+# Every problem replaces these four with new ones.
+clock = Clock()
+sf = FakeSalesforce(clock=clock)
+engine = new_engine()
+app = connect()  # the customer's app: its own connection to Postgres
+
+
+def use(request: Callable[..., Reply]) -> None:
     """From now on, every call to Salesforce goes through this function."""
     engine.connector.caller.request = request
 
 
-def pull():
+def pull() -> None:
     clock.now += 5  # pull() leaves rows from the current second for later
     print("  pull:", {what: n for what, n in engine.pull().items() if n})  # zeros are left out
 
 
-def push():
+def push() -> None:
     print("  push:", {what: n for what, n in engine.push().items() if n})
     count()
 
 
-def add(n):
+def add(n: int) -> None:
     """The customer's app adds n contacts to its own database."""
     app.cursor().executemany(
         "INSERT INTO contacts (first_name, last_name, email, phone) VALUES (%s,%s,%s,%s)",
@@ -58,36 +68,30 @@ def add(n):
     )
 
 
-def edit(db_id, **values):
-    """The customer's app changes a row in its own database."""
-    sets = ", ".join(f"{k} = %s" for k in values)
-    app.execute(f"UPDATE contacts SET {sets} WHERE id = %s", [*values.values(), db_id])
+def sf_id(db_id: int) -> Any:
+    return one_value(app.execute("SELECT app_id FROM id_map WHERE db_id = %s", (db_id,)))
 
 
-def sf_id(db_id):
-    return app.execute("SELECT app_id FROM id_map WHERE db_id = %s", (db_id,)).fetchone()[0]
-
-
-def count():
+def count() -> None:
     """Proof: look straight into both databases, without API calls."""
     print(
         "  proof: database has",
-        app.execute("SELECT count(*) FROM contacts").fetchone()[0],
+        one_value(app.execute("SELECT count(*) FROM contacts")),
         "| Salesforce has",
-        sf.db.execute("SELECT count(*) FROM contact").fetchone()[0],
+        one_value(sf.db.execute("SELECT count(*) FROM contact")),
         "| rows push must still check:",
-        app.execute("SELECT count(DISTINCT db_id) FROM changes").fetchone()[0],
+        one_value(app.execute("SELECT count(DISTINCT db_id) FROM changes")),
     )
 
 
-def show(db_id):
+def show(db_id: int) -> None:
     """Proof: one contact, read from both sides."""
     ours = app.execute("SELECT email, phone FROM contacts WHERE id = %s", (db_id,)).fetchone()
     theirs = sf.db.execute("SELECT Email, Phone FROM contact WHERE Id = ?", (sf_id(db_id),)).fetchone()
     print(f"  proof: contact {db_id}: database {ours} | Salesforce {theirs}")
 
 
-def issues():
+def issues() -> None:
     print("  proof: issues:", app.execute("SELECT db_id, message FROM issues").fetchall())
 
 
@@ -98,7 +102,7 @@ problem(
 )
 
 
-def lose_first_answer(*call):
+def lose_first_answer(*call: Any) -> Reply:
     answer = sf.request(*call)  # Salesforce does the work
     if sf.used == 1:
         count()  # they are in, but we don't know it yet
@@ -119,7 +123,7 @@ problem(
 busy = [429, 429]
 
 
-def busy_twice(*call):
+def busy_twice(*call: Any) -> Reply:
     return (busy.pop(), {}, None) if busy else sf.request(*call)
 
 
@@ -134,7 +138,7 @@ problem(
 )
 
 
-def down(*call):
+def down(*call: Any) -> Reply:
     raise TimeoutError
 
 
@@ -165,11 +169,11 @@ problem(
     "The other 199 go in. The bad one goes on a list for a person to fix.",
 )
 add(200)
-edit(7, email="not-an-email")
+edit_row(app, 7, email="not-an-email")
 push()
 issues()
 print("A person fixes the email. Next run:")
-edit(7, email="fixed@example.com")
+edit_row(app, 7, email="fixed@example.com")
 push()
 issues()
 
@@ -180,7 +184,7 @@ problem(
 )
 
 
-def break_contact_300(*call):
+def break_contact_300(*call: Any) -> Reply:
     status, headers, page = sf.request(*call)
     if sf.used == 2:  # page 2 holds contacts 201 to 400
         page["records"][99]["FirstName"] = "User\x00"  # Postgres can't store this letter
@@ -193,7 +197,7 @@ try:
     pull()
 except Exception as crash:
     print("  CRASH:", crash)
-print("  proof: last row number used:", app.execute("SELECT last_value FROM contacts_id_seq").fetchone()[0])
+print("  proof: last row number used:", one_value(app.execute("SELECT last_value FROM contacts_id_seq")))
 count()
 print("We start the sync again. The letter is fine this time. Next run:")
 engine = new_engine()
@@ -210,9 +214,9 @@ push()
 pull()
 print("Contact 1: the rep edits the email, the app edits the phone. Contact 2: both edit both.")
 sf.admin_user_edit(sf_id(1), Email="rep@example.com")
-edit(1, phone="555-APP")
+edit_row(app, 1, phone="555-APP")
 sf.admin_user_edit(sf_id(2), Email="rep@example.com", Phone="555-REP")
-edit(2, email="app@example.com", phone="555-APP")
+edit_row(app, 2, email="app@example.com", phone="555-APP")
 pull()
 push()
 show(1)
@@ -227,13 +231,13 @@ problem(
 )
 
 
-def edit_during_call(*call):
-    edit(1, phone="555-NEW")
+def edit_during_call(*call: Any) -> Reply:
+    edit_row(app, 1, phone="555-NEW")
     return sf.request(*call)
 
 
 add(1)
-edit(1, phone="555-OLD")
+edit_row(app, 1, phone="555-OLD")
 use(edit_during_call)
 push()
 show(1)

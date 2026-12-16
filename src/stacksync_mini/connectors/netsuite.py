@@ -23,7 +23,7 @@ SUBSIDIARY = {"id": "1"}  # the company inside NetSuite that new contacts belong
 class NetSuiteConnector:
     name = "netsuite"
     batch = 1
-    lists = ("contacts", "deleted")
+    lists: tuple[str, ...] = ("contacts", "deleted")
 
     def __init__(
         self, app: FakeNetSuite, clock: Callable[[], int], page_size: int = 1000, **options: Any

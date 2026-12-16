@@ -20,7 +20,7 @@ To add an app, write one connector with the parts in `connectors/__init__.py`. I
 
 - Plain English names a 12-year-old can follow: `theirs`, `ours`, `last_synced`, `_cross_off`. No short forms and no jargon.
 - One function does one thing, and its name says what. Public functions come first, then helpers in the order they are called.
-- Pass small dataclasses between modules, not dicts with secret keys. Everything in `src` outside `fakes` is fully typed.
+- Pass small dataclasses between modules, not dicts with secret keys. Every file is fully typed, the demos and fakes too. VS Code should show no errors.
 - A comment says why, never what. If a comment explains what, rename something instead.
 - Fix the cause. No fallbacks, no code for later, no old names kept alive. When something goes, every trace goes.
 - A fixed constant at the top of the file beats a setting.
@@ -38,7 +38,7 @@ To add an app, write one connector with the parts in `connectors/__init__.py`. I
 ## Before you say done
 
 ```bash
-uv run ruff format . && uv run ruff check . && uv run mypy
+uv run ruff format . && uv run ruff check . && uv run mypy && uv run pyright
 for demo in demos/step*.py; do uv run "$demo" > /dev/null || echo "FAILED $demo"; done
 ```
 
