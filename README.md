@@ -1,23 +1,37 @@
 # stacksync-mini
 
-A small, readable version of what Stacksync does: two-way sync between Salesforce and a Postgres database. Built step by step.
+A small, readable version of what Stacksync does: two-way sync between Salesforce, NetSuite and a Postgres database. Built step by step.
 
 - **Step 1:** `fake_salesforce.py`, a local stand-in for the Salesforce REST API.
 - **Step 2:** `sync_engine.py`, `pull()`: Salesforce -> database.
 - **Step 3:** `sync_engine.py`, `push()`: database -> Salesforce, which never sends a change back to where it came from, settles conflicts, retries, and lists issues.
+- **Step 4:** `netsuite_connector.py` and `fake_netsuite.py`: a second app. The engine is the same for both.
+- **Step 5:** `step5_problems.py`: breaks the sync in 8 ways and shows it recover.
 
-There is no real Salesforce account here. The fake copies the response shapes, error codes and limits from Salesforce's official REST API docs (links at the bottom), so the sync has to deal with the same problems it would face for real.
+```
+  Salesforce  <---->  Postgres  <---->  NetSuite
+    (fake)             (real)            (fake)
+
+  salesforce_connector.py --+
+                            +--> sync_engine.py (the rules) --> Postgres
+  netsuite_connector.py ----+
+            |
+            +--> calls.py (waits and tries again) --> the app
+```
+
+There is no real Salesforce or NetSuite account here. The fakes copy the response shapes, error codes and limits from the official API docs (links below), so the sync has to deal with the same problems it would face for real.
 
 ```
 createdb stacksync_mini      # once; needs a local Postgres
 uv run step1_try_it.py
 uv run step2_try_it.py
 uv run step3_try_it.py
+uv run step4_try_it.py       # all three in sync
 uv run step5_problems.py     # breaks the sync in 8 ways on purpose
 psql stacksync_mini          # look at the tables the last demo left behind
 ```
 
-Our side is a real Postgres database. Only Salesforce is fake, and it keeps its own contacts in a small in-memory SQLite table so the two sides share nothing.
+Our side is a real Postgres database. Only the two apps are fake, and each keeps its own contacts in a small in-memory SQLite table, so the three places share nothing.
 
 ## Hard questions: what is not built, why, and how I would build it
 
@@ -267,3 +281,33 @@ This is a small version, made to show the hard parts of a sync. It has never run
 5. **What happens when one record in a batch of 200 is bad?** The other 199 go in. The bad one goes to `issues` with its code and message, and is not sent again until someone changes the row.
 6. **Why a trigger and not logical replication?** A trigger works with normal rights on any Postgres and is easy to reason about. It costs one extra insert per change. For a very busy table I would look at logical replication.
 7. **What breaks first at scale?** The API allowance. A huge first push would go through Bulk API 2.0, not 200 records per call. Push also loads all waiting changes at once, so a big backlog needs to be read in pages.
+
+---
+
+## How step 4 works: adding NetSuite
+
+The apps never talk to each other. A change in NetSuite lands in Postgres. The trigger writes one note for each app, and the next push sends it to Salesforce. Adding an app means writing a connector, not changing the rules.
+
+| | Salesforce | NetSuite |
+| --- | --- | --- |
+| How we read changes | SOQL text | [SuiteQL text](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_157909186990.html) |
+| Deleted contacts | same list, with a flag | [a separate list](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/article_0701101315.html), so it has its own bookmark |
+| One write call | up to 200 contacts | one contact |
+| Limit | calls per day | calls running at the same time |
+| When we hit it | stop until the next day | wait a moment and try again |
+
+### What is simplified in step 4
+
+- We send one NetSuite write at a time, so we never fill its limit ourselves. The fake rolls dice to say "too many calls". A faster version would send a few at once, with a fixed cap.
+- NetSuite can also take up to 100 records in one background job. We don't use that.
+- The docs don't say which time zone NetSuite prints for the time of the last change. The fake uses UTC. This is the first thing to check on a real account.
+- The docs don't clearly give every error code for bad data. Places where the fake had to guess say "not settled by the docs".
+- When Postgres or NetSuite loses a conflict over a field that Salesforce owns, `conflicts` says the winner is "database" if the winning value was already in Postgres.
+- One app's engine runs once at a time. Two copies running together are not tested.
+
+### Questions a CTO may ask about step 4
+
+1. **Why put Postgres in the middle?** With it, each app needs one connector. Without it, every pair of apps needs its own sync. And if NetSuite is down, Salesforce and Postgres keep working.
+2. **Why does one change not go round in circles?** Each app has its own last synced values. When our own write comes back, it matches them, so it is skipped.
+3. **What if one app accepts data the other refuses?** NetSuite takes a contact with no last name and Salesforce doesn't. It reaches Postgres and waits in `issues` for Salesforce. When someone adds the name, it goes through by itself.
+4. **Would more workers make NetSuite faster?** Only up to its limit. After that they just get "too many calls".
