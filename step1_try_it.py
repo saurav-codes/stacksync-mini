@@ -34,7 +34,7 @@ while not page["done"]:
     pages += 1
     stamps |= {r["SystemModstamp"] for r in page["records"]}
 print("pages read:", pages, "| distinct SystemModstamp values in 2,500 rows:", len(stamps),
-      "(so a cursor needs Id as a tiebreak)")
+      "(so a bookmark needs the Id too)")
 
 title("2. Bulk writes: 201 records is refused, 200 is the cap")
 too_many = [{"attributes": {"type": "Contact"}, "LastName": f"X{i}"} for i in range(201)]

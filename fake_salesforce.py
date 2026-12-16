@@ -16,6 +16,8 @@ like the real REST API, including the behaviour that makes syncing hard:
 
 Only one query shape is understood (it is the one a sync needs):
   SELECT <fields> FROM Contact [WHERE SystemModstamp >= <datetime>] ORDER BY SystemModstamp, Id
+and its bookmark form, which continues after one exact record:
+  ... WHERE SystemModstamp > <t> OR (SystemModstamp = <t> AND Id > '<id>') ORDER BY SystemModstamp, Id
 """
 import calendar
 import itertools
@@ -112,11 +114,14 @@ class FakeSalesforce:
     # ---------- reads ----------
 
     def _query(self, soql, include_deleted, headers):
-        m = re.fullmatch(r"SELECT (.+) FROM Contact(?: WHERE SystemModstamp (>=|>) (\S+))?"
+        # The optional OR (...) part is the sync's bookmark: "everything after this timestamp and Id".
+        m = re.fullmatch(r"SELECT (.+) FROM Contact(?: WHERE SystemModstamp (>=|>) (\S+)"
+                         r"(?: OR \(SystemModstamp = (\S+) AND Id > '(\w+)'\))?)?"
                          r" ORDER BY SystemModstamp, Id", soql.strip())
         if not m:
             return 400, [{"errorCode": "MALFORMED_QUERY", "message": "fake_salesforce only understands: "
-                          "SELECT ... FROM Contact [WHERE SystemModstamp >= ...] ORDER BY SystemModstamp, Id"}]
+                          "SELECT ... FROM Contact [WHERE SystemModstamp >= ... [OR (SystemModstamp = ... AND Id > '...')]]"
+                          " ORDER BY SystemModstamp, Id"}]
         fields = [f.strip() for f in m.group(1).split(",")]
         unknown = [f for f in fields if f not in FIELDS]
         if unknown:
@@ -124,7 +129,10 @@ class FakeSalesforce:
         where, args = [], []
         if not include_deleted:
             where.append("IsDeleted = 0")          # /query hides deleted rows, /queryAll does not
-        if m.group(2):
+        if m.group(4):
+            where.append(f"(SystemModstamp {m.group(2)} ? OR (SystemModstamp = ? AND Id > ?))")
+            args += [from_soql_time(m.group(3)), from_soql_time(m.group(4)), m.group(5)]
+        elif m.group(2):
             where.append(f"SystemModstamp {m.group(2)} ?")
             args.append(from_soql_time(m.group(3)))
         sql = "SELECT * FROM contact" + (" WHERE " + " AND ".join(where) if where else "")
