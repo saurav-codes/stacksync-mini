@@ -181,14 +181,15 @@ class FakeSalesforce:
             return 400, [{"errorCode": "EXCEEDED_ID_LIMIT",
                           "message": "record limit reached. cannot submit more than 200 records into this call"}]
         results = [self._write_one(rec, mode) for rec in records]
-        return 200, self._finish(results, all_or_none)
+        return 200, self._finish(results, all_or_none, keep_id=(mode == "update"))
 
-    def _finish(self, results, all_or_none):
-        """allOrNone = false: keep what worked. allOrNone = true: one failure undoes the whole call."""
+    def _finish(self, results, all_or_none, keep_id):
+        """allOrNone = false: keep what worked. allOrNone = true: one failure undoes the whole call.
+        A rolled-back update still reports its Id. A rolled-back create has none: the record never existed."""
         if all_or_none and not all(r["success"] for r in results):
             self.db.rollback()
             return [r if not r["success"] else
-                    {"id": r.get("id"), **error("ALL_OR_NONE_OPERATION_ROLLED_BACK",
+                    {**({"id": r["id"]} if keep_id else {}), **error("ALL_OR_NONE_OPERATION_ROLLED_BACK",
                                                 "Record rolled back because not all records were valid and the request was using AllOrNone header")}
                     for r in results]
         self.db.commit()
@@ -250,7 +251,7 @@ class FakeSalesforce:
             # Soft delete: the row goes to the recycle bin and gets a new SystemModstamp.
             self.db.execute("UPDATE contact SET IsDeleted = 1, SystemModstamp = ? WHERE Id = ?", (now, i))
             results.append({"id": i, "success": True, "errors": []})
-        return 200, self._finish(results, all_or_none)
+        return 200, self._finish(results, all_or_none, keep_id=True)
 
     # ---------- not API: things people and automation do inside Salesforce ----------
 
