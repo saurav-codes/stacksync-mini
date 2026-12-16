@@ -217,6 +217,10 @@ class FakeSalesforce:
             existing = self.db.execute("SELECT Id, IsDeleted FROM contact WHERE External_Id__c = ? AND IsDeleted = 0",
                                        (values.get("External_Id__c"),)).fetchone()
 
+        # A new contact needs a LastName. An existing one may leave it out, but can't blank it.
+        if not values.get("LastName", existing):
+            return error("REQUIRED_FIELD_MISSING", "Required fields are missing: [LastName]", ["LastName"])
+
         now = self.clock()
         if existing:
             # Another user or process may hold the row: the real API says UNABLE_TO_LOCK_ROW.
@@ -231,8 +235,6 @@ class FakeSalesforce:
                     return self._duplicate(values["External_Id__c"])
             return {"id": existing[0], "success": True, "errors": [], **({"created": False} if mode == "upsert" else {})}
 
-        if not values.get("LastName"):
-            return error("REQUIRED_FIELD_MISSING", "Required fields are missing: [LastName]", ["LastName"])
         new_id = make_id(next(self.ids))
         try:
             self.db.execute("INSERT INTO contact (Id, FirstName, LastName, Email, Phone, External_Id__c,"
