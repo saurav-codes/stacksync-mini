@@ -64,7 +64,7 @@ class SalesforceConnector:
             page = self._call("GET", page["nextRecordsUrl"])
 
     def _to_ours(self, record):
-        our_key = re.fullmatch(r"db-(\d{1,18})", record["External_Id__c"] or "")   # set when we created it
+        our_key = re.fullmatch(r"db-([1-9][0-9]{0,17})", record["External_Id__c"] or "")   # set when we created it
         return {"id": record["Id"], "deleted": record["IsDeleted"],
                 "bookmark": (record["SystemModstamp"], record["Id"]),
                 "db_id": int(our_key[1]) if our_key else None,

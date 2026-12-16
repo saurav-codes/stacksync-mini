@@ -106,6 +106,9 @@ class SyncEngine:
             self.db.execute("UPDATE contacts SET deleted = true WHERE id = %s", (mapped[0],))
             # The pair is gone. Without it, push() won't send this delete back.
             self._forget_pair(mapped[0])
+            # Nothing is left to send for this row. An old note here would look like a create
+            # that is still waiting for its reply.
+            self.db.execute("DELETE FROM changes WHERE app = %s AND db_id = %s", (self.app, mapped[0]))
             return "deleted"
 
         if not mapped and contact["db_id"] and self._create_unanswered(contact["db_id"]):
