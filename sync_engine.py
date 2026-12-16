@@ -88,7 +88,7 @@ class SyncEngine:
                 {"Sforce-Query-Options": f"batchSize={self.page_size}"})
         while True:
             status, _, page = self.sf.request(*call)
-            if status == 403:
+            if status == 403 and page[0]["errorCode"] == "REQUEST_LIMIT_EXCEEDED":
                 # Out of API calls. The bookmark is saved, so the next pull continues from here.
                 did["stopped"] = "API allowance used up"
                 break
@@ -224,7 +224,7 @@ class SyncEngine:
             else:
                 call = ("PATCH", url, None, {"records": records})
             status, _, results = self.sf.request(*call)
-            if status == 403:
+            if status == 403 and results[0]["errorCode"] == "REQUEST_LIMIT_EXCEEDED":
                 return False
             if status != 200:
                 raise RuntimeError(results)
