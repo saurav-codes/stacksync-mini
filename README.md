@@ -73,19 +73,23 @@ This is a small version, made to show the hard parts of a sync. It has never run
 - **How I would build it:** before the first sync, suggest pairs by email and let a person approve them.
 
 **8. Can it lose an edit?**
-- **Today:** yes, in two rare cases. First, Salesforce changes a field after our pull, and we push the same field. Second, every reply to a push is lost, the app edits that field again, and the next pull thinks our own first edit came from a sales rep. In the second case the lost value is saved in `conflicts`.
+- **Today:** yes, in two rare cases. First, Salesforce changes a field after our pull, and we push the same field. Second, we send an edit, every reply is lost, and the app edits that field again. The next pull then thinks our own first edit came from a sales rep. In the second case the lost value is saved in `conflicts`.
 - **Why not fixed:** no single save can cover two systems, so a small gap always stays.
-- **How I would make it smaller:** read the records again right before writing. Save what we are about to send, so we can recognise our own edit when it comes back.
+- **How I would make it smaller:** read the records again right before writing. We already write down what we are about to create before we send it. I would do the same for edits.
 
 **9. Does stopping at 90% really keep calls for the other tools?**
-- **Today:** mostly. Each new run still makes one call to see if a new day has started, so many runs can slowly eat the last 10%.
-- **How I would build it:** save the time we hit the limit, and wait longer between those checks.
+- **Today:** mostly. Near the limit we stop, and then make one call an hour to see if there is room again.
+- **How I would build it:** slow down step by step before the limit, and let each customer choose how big our share is.
 
 **10. Can someone trick it with our label?** We put a key like `db-7` on contacts we create.
-- **Today:** a key counts only while we wait for the reply about that row. Someone who can edit that field and guesses the next number could still get their contact joined to our row.
+- **Today:** a key counts only while we wait for the reply about that row. Someone who can edit that field and guesses the next number could get their contact joined to our row, or make the sync stop with an error.
 - **How I would build it:** let only the sync's own user edit that field, and use a long random key instead of the row number.
 
-**11. Who wrote this?** I built it on 16 December 2026 with AI help, to think through this problem.
+**11. Can two copies of the sync run at once?**
+- **Today:** no. Run together, they can make duplicates or save an old value.
+- **How I would build it:** take one lock in Postgres for each company, so a second copy waits its turn.
+
+**12. Who wrote this?** I built it on 16 December 2026 with AI help, to think through this problem.
 
 ## How step 1 works
 
@@ -252,7 +256,7 @@ This is a small version, made to show the hard parts of a sync. It has never run
 - **A change is crossed off only after Salesforce answers.** If push crashes or runs out of API calls, the note is still there. We delete exactly the ids we read, so an edit made during the API call is kept for the next push.
 - **One idea does most of the work.** `id_map.last_synced` holds the values Salesforce had after our last read or write. A side that still equals it has no news.
 - **Our own changes don't bounce back.** After a push, the next pull gets our own write back, it equals `last_synced`, and it is skipped. After a pull, the trigger fires on our own write too, but the row equals `last_synced`, so push sends nothing.
-- **Creates are safe to repeat.** A new row is sent as "create or update" with the key `db-<our id>`. If the reply is lost, sending it again finds the same contact. If pull sees that contact first, the key tells it which row it belongs to.
+- **Creates are safe to repeat.** A new row is sent as "create or update" with the key `db-<our id>`. If the reply is lost, sending it again finds the same contact. Before we send it, we write down the row and its values. If pull sees that contact first, it knows which row it belongs to and what we sent.
 - **Updates send only the changed fields.** A field we didn't touch is never overwritten with an old value.
 - **Conflicts are per field.** Pull compares both sides with `last_synced` to see who changed what. If both changed the same field, the `OWNER` table decides and the losing value goes to `conflicts`.
 - **Pull locks the row while it merges.** `SELECT ... FOR UPDATE` makes an app edit to that row wait until the page is saved, so the merge can't overwrite an edit it never saw.
@@ -303,11 +307,13 @@ The apps never talk to each other. A change in NetSuite lands in Postgres. The t
 - The docs don't say which time zone NetSuite prints for the time of the last change. The fake uses UTC. This is the first thing to check on a real account.
 - The docs don't clearly give every error code for bad data. Places where the fake had to guess say "not settled by the docs".
 - When Postgres or NetSuite loses a conflict over a field that Salesforce owns, `conflicts` says the winner is "database" if the winning value was already in Postgres.
-- One app's engine runs once at a time. Two copies running together are not tested.
+- If the two apps store the same value in different ways, such as `+555` and `555`, the sync would keep changing it back and forth. Each connector should turn values into one common form first.
+- If a NetSuite create loses its reply and someone deletes that contact before our next pull, we create it again. NetSuite's deleted list doesn't keep our key.
+- A row that is marked deleted and then brought back in Postgres is refused by Salesforce here, and goes to `issues`.
 
 ### Questions a CTO may ask about step 4
 
-1. **Why put Postgres in the middle?** With it, each app needs one connector. Without it, every pair of apps needs its own sync. And if NetSuite is down, Salesforce and Postgres keep working.
+1. **Why put Postgres in the middle?** With it, each app needs one connector. Without it, every pair of apps needs its own sync. And if NetSuite is down, Salesforce and Postgres keep working. `sync()` reads from every app first, and skips the push to any app it could not finish reading.
 2. **Why does one change not go round in circles?** Each app has its own last synced values. When our own write comes back, it matches them, so it is skipped.
 3. **What if one app accepts data the other refuses?** NetSuite takes a contact with no last name and Salesforce doesn't. It reaches Postgres and waits in `issues` for Salesforce. When someone adds the name, it goes through by itself.
 4. **Would more workers make NetSuite faster?** Only up to its limit. After that they just get "too many calls".
