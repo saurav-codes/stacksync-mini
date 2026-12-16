@@ -167,3 +167,92 @@ class SyncEngine:
     def _save_synced(self, sf_id, db_id, values):
         self.db.execute("INSERT INTO id_map VALUES (%s,%s,%s) ON CONFLICT (sf_id)"
                         " DO UPDATE SET last_synced = EXCLUDED.last_synced", (sf_id, db_id, Jsonb(values)))
+
+    def push(self):
+        """Send every database change Salesforce doesn't have yet. Returns what it did."""
+        did = {"created": 0, "updated": 0, "deleted": 0, "locked": 0, "issues": 0,
+               "api_calls": 0, "stopped": "caught up"}
+        work = {"created": [], "updated": [], "deleted": []}
+
+        # Read only the rows the trigger wrote down, not the whole table. Five edits to one row
+        # are five change ids but one row here, so Salesforce gets one write with the latest values.
+        rows = self.db.execute("""
+            SELECT ch.db_id, ch.ids, c.id IS NULL OR c.deleted AS gone, m.sf_id, m.last_synced,
+                   c.first_name, c.last_name, c.email, c.phone
+            FROM (SELECT db_id, array_agg(id) AS ids FROM changes GROUP BY db_id) ch
+                 LEFT JOIN contacts c ON c.id = ch.db_id
+                 LEFT JOIN id_map m ON m.db_id = ch.db_id ORDER BY ch.db_id""").fetchall()
+        for db_id, change_ids, gone, sf_id, synced, *ours in rows:
+            record = {"attributes": {"type": "Contact"}}
+            if (gone and not sf_id) or (not gone and ours == synced):
+                self._done(db_id, change_ids)   # no news: pull() wrote this, or the edit was undone
+            elif gone:
+                work["deleted"].append((db_id, change_ids, ours, {"Id": sf_id}))
+            elif not sf_id:
+                # The key comes from our own id, so sending this twice still makes one contact.
+                record.update(zip(SYNCED, ours), External_Id__c=f"db-{db_id}")
+                work["created"].append((db_id, change_ids, ours, record))
+            else:
+                # Send only the fields we changed, so we don't write old values over the others.
+                changed = {f: new for f, new, old in zip(SYNCED, ours, synced) if new != old}
+                work["updated"].append((db_id, change_ids, ours, {**record, "Id": sf_id, **changed}))
+
+        for kind, items in work.items():
+            for i in range(0, len(items), BATCH):
+                if not self._send(kind, items[i:i + BATCH], did):
+                    # What was not sent is still in the changes table, so the next push finds it.
+                    did["stopped"] = "API allowance used up"
+                    return did
+        return did
+
+    def _done(self, db_id, change_ids):
+        """This change is handled. Forget it, and any older refusal of the same row."""
+        # Delete exactly the ids we read. A new edit made during the API call has a new id and stays.
+        self.db.execute("DELETE FROM changes WHERE id = ANY(%s)", (change_ids,))
+        self.db.execute("DELETE FROM issues WHERE db_id = %s", (db_id,))
+
+    def _send(self, kind, batch, did):
+        """Send one batch and handle each record's result. Returns False when out of API calls."""
+        url = f"{API}/composite/sobjects"
+        for _ in range(LOCK_TRIES):
+            records = [record for _, _, _, record in batch]
+            if kind == "deleted":
+                call = ("DELETE", url, {"ids": ",".join(r["Id"] for r in records)})
+            elif kind == "created":
+                call = ("PATCH", f"{url}/Contact/External_Id__c", None, {"records": records})
+            else:
+                call = ("PATCH", url, None, {"records": records})
+            status, _, results = self.sf.request(*call)
+            if status == 403:
+                return False
+            if status != 200:
+                raise RuntimeError(results)
+            did["api_calls"] += 1
+
+            locked = []
+            with self.db.transaction():
+                for item, result in zip(batch, results):   # results come back in the order we sent
+                    db_id, change_ids, ours, _ = item
+                    error = None if result["success"] else result["errors"][0]
+                    if error and error["statusCode"] == "UNABLE_TO_LOCK_ROW":
+                        locked.append(item)   # its change ids stay, so it can't get lost
+                        continue
+                    self._done(db_id, change_ids)
+                    if kind == "deleted" and (not error or error["statusCode"] == "ENTITY_IS_DELETED"):
+                        self.db.execute("DELETE FROM id_map WHERE db_id = %s", (db_id,))
+                        did["deleted"] += 1
+                    elif error:
+                        # Bad data. Retrying can't fix it, so keep it for a person to look at.
+                        # Their fix is an edit, the trigger logs it, and push sends the row again.
+                        self.db.execute("INSERT INTO issues VALUES (%s,%s,%s,%s)",
+                                        (db_id, Jsonb(ours), error["statusCode"], error["message"]))
+                        did["issues"] += 1
+                    else:
+                        self._save_synced(result["id"], db_id, ours)
+                        did[kind] += 1
+            if not locked:
+                return True
+            did["locked"] += len(locked)
+            batch = locked           # a real system waits here, longer each time, plus a random bit
+        did["stopped"] = "some rows are still locked and wait for the next push"
+        return True
