@@ -31,7 +31,7 @@ class Caller:
         for attempt in range(TRIES):
             try:
                 status, headers, body = self.request(*request)
-            except TimeoutError:
+            except (TimeoutError, ConnectionError):
                 status = None
             if status not in (None, 429, 503):
                 self.count += 1
