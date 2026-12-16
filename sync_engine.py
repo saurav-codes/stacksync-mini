@@ -108,7 +108,7 @@ class SyncEngine:
             self._forget_pair(mapped[0])
             return "deleted"
 
-        if not mapped and contact["db_id"]:
+        if not mapped and contact["db_id"] and self._create_unanswered(contact["db_id"]):
             # push() created this but never got the reply. Link it to its row, don't insert a copy.
             self._save_synced(app_id, contact["db_id"], theirs)
             return "unchanged"
@@ -151,6 +151,13 @@ class SyncEngine:
         self.db.execute("INSERT INTO id_map VALUES (%s,%s,%s,%s) ON CONFLICT (app, app_id)"
                         " DO UPDATE SET last_synced = EXCLUDED.last_synced",
                         (self.app, app_id, db_id, Jsonb(values)))
+
+    def _create_unanswered(self, db_id):
+        """Are we still waiting to hear about this row? Anyone can type our key into the app, so the
+        key alone proves nothing. A create with no reply still has its note, and no pair yet."""
+        return self.db.execute("""SELECT 1 FROM changes WHERE app = %s AND db_id = %s AND NOT EXISTS
+                                  (SELECT 1 FROM id_map WHERE app = %s AND db_id = %s)""",
+                               (self.app, db_id, self.app, db_id)).fetchone()
 
     def _forget_pair(self, db_id):
         self.db.execute("DELETE FROM id_map WHERE app = %s AND db_id = %s", (self.app, db_id))

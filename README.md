@@ -201,8 +201,8 @@ Our side is a real Postgres database. Only Salesforce is fake, and it keeps its 
 - One bad field holds back the whole row.
 - Every error except a lock counts as bad data. A real system needs a longer list of errors worth retrying.
 - A delete that beats an edit is not logged in `conflicts`.
-- Restoring a deleted contact in Salesforce is not handled. If the app created it, the next push deletes it again. If it came from Salesforce, pull adds a second row.
-- Nobody else may use External Ids that start with `db-`.
+- A contact restored in Salesforce comes back as a new row. The old row stays marked as deleted.
+- If someone else types one of our `db-` keys into Salesforce, we treat that contact as a new one. The key alone proves nothing.
 
 ### Questions a CTO may ask about step 3
 

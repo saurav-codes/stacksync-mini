@@ -7,6 +7,8 @@ it into the calls one app understands. Every connector has the same three things
   changes_after(bookmark)  gives pages of contacts that changed after the bookmark, oldest first
   write(kind, contacts)    creates, updates or deletes contacts, and says what happened to each
 """
+import re
+
 from calls import Caller, TryLater
 from fake_salesforce import API, to_api_time
 
@@ -62,10 +64,10 @@ class SalesforceConnector:
             page = self._call("GET", page["nextRecordsUrl"])
 
     def _to_ours(self, record):
-        key = record["External_Id__c"] or ""
+        our_key = re.fullmatch(r"db-(\d{1,18})", record["External_Id__c"] or "")   # set when we created it
         return {"id": record["Id"], "deleted": record["IsDeleted"],
                 "bookmark": (record["SystemModstamp"], record["Id"]),
-                "db_id": int(key[3:]) if key.startswith("db-") else None,   # set when we created it
+                "db_id": int(our_key[1]) if our_key else None,
                 "values": [record[f] for f in FIELDS.values()]}
 
     def write(self, kind, contacts):
