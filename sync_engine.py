@@ -6,7 +6,8 @@ other. A change from one app lands in Postgres, and the other app's engine carri
 Six Postgres tables:
 
   contacts     the customer's table: our own integer id, the fields, a deleted flag
-  id_map       which contact in which app is which row, plus the last synced values
+  id_map       which contact in which app is which row, plus the last synced values.
+               No app_id yet means: we sent the create and don't have the reply
   changes      which rows changed since the last push, one note per app, written by a trigger
   bookmark     per app, and per list in that app: the time and id of the last contact we read
   issues       rows an app refused as bad data, and why
@@ -53,7 +54,7 @@ def reset_tables(*apps):
             CREATE TABLE contacts (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, first_name TEXT,
                                    last_name TEXT, email TEXT, phone TEXT, deleted BOOLEAN DEFAULT false);
             CREATE TABLE id_map (app TEXT, app_id TEXT, db_id BIGINT, last_synced JSONB,
-                                 PRIMARY KEY (app, app_id), UNIQUE (app, db_id));
+                                 PRIMARY KEY (app, db_id), UNIQUE (app, app_id));
             CREATE TABLE bookmark (app TEXT, list TEXT, changed_at TEXT, app_id TEXT, PRIMARY KEY (app, list));
             CREATE TABLE issues (app TEXT, db_id BIGINT, refused JSONB, code TEXT, message TEXT,
                                  PRIMARY KEY (app, db_id));
@@ -70,6 +71,20 @@ def reset_tables(*apps):
         names = ", ".join(f"'{app}'" for app in apps)
         db.execute(f"""CREATE TRIGGER log_change AFTER INSERT OR UPDATE OR DELETE ON contacts
                        FOR EACH ROW EXECUTE FUNCTION log_change({names})""")
+
+
+def clean(values):
+    """Cut spaces at the ends, and treat empty text as no value. Salesforce does this to what we
+    send, so without it "Bob " here and "Bob" there would look like an edit."""
+    return [(value or "").strip() or None for value in values]
+
+
+def sync(engines):
+    """One round: bring the news in from every app, then send it out. Returns what each step did."""
+    pulls = [(engine, "pull", engine.pull()) for engine in engines]
+    # If a pull stopped early, the app may have news we have not read. A push could write over it.
+    return pulls + [(engine, "push", engine.push()) for engine, _, did in pulls
+                    if did["stopped"] == "caught up"]
 
 
 class SyncEngine:
@@ -102,9 +117,8 @@ class SyncEngine:
                                     (self.app, name, *page[-1]["bookmark"]))
 
     def _apply(self, contact):
-        app_id, theirs = contact["id"], contact["values"]
-        mapped = self.db.execute("SELECT db_id, last_synced FROM id_map WHERE app = %s AND app_id = %s",
-                                 (self.app, app_id)).fetchone()
+        app_id, theirs = contact["id"], clean(contact["values"])
+        mapped = self._find_pair(app_id) or self._find_lost_create(contact)
         if contact["deleted"]:
             if not mapped:
                 return "unchanged"   # we never had it, or this is our own delete coming back
@@ -117,11 +131,6 @@ class SyncEngine:
             self.db.execute("DELETE FROM changes WHERE app = %s AND db_id = %s", (self.app, mapped[0]))
             return "deleted"
 
-        our_key = re.fullmatch(r"db-([1-9][0-9]{0,17})", contact["key"] or "")
-        if not mapped and our_key and self._create_unanswered(int(our_key[1])):
-            # push() created this but never got the reply. Link it to its row, don't insert a copy.
-            self._save_synced(app_id, int(our_key[1]), theirs)
-            return "unchanged"
         if not mapped:
             db_id = self.db.execute("INSERT INTO contacts (first_name, last_name, email, phone)"
                                     " VALUES (%s,%s,%s,%s) RETURNING id", theirs).fetchone()[0]
@@ -137,7 +146,7 @@ class SyncEngine:
                                " FOR UPDATE", (db_id,)).fetchone()
         if not ours:
             return "unchanged"       # this row was deleted; the next push() deletes the contact
-        merged = [self._merge(db_id, *field) for field in zip(FIELDS, synced, ours, theirs)]
+        merged = [self._merge(db_id, *field) for field in zip(FIELDS, synced, clean(ours), theirs)]
         self.db.execute("UPDATE contacts SET first_name = %s, last_name = %s, email = %s, phone = %s"
                         " WHERE id = %s", [*merged, db_id])
         # Save what the app holds, not the merged row. Any Postgres edit that survived the
@@ -158,16 +167,27 @@ class SyncEngine:
         return kept
 
     def _save_synced(self, app_id, db_id, values):
-        self.db.execute("INSERT INTO id_map VALUES (%s,%s,%s,%s) ON CONFLICT (app, app_id)"
-                        " DO UPDATE SET last_synced = EXCLUDED.last_synced",
+        self.db.execute("INSERT INTO id_map VALUES (%s,%s,%s,%s) ON CONFLICT (app, db_id)"
+                        " DO UPDATE SET app_id = EXCLUDED.app_id, last_synced = EXCLUDED.last_synced",
                         (self.app, app_id, db_id, Jsonb(values)))
 
-    def _create_unanswered(self, db_id):
-        """Are we still waiting to hear about this row? Anyone can type our key into the app, so the
-        key alone proves nothing. A create with no reply still has its note, and no pair yet."""
-        return self.db.execute("""SELECT 1 FROM changes WHERE app = %s AND db_id = %s AND NOT EXISTS
-                                  (SELECT 1 FROM id_map WHERE app = %s AND db_id = %s)""",
-                               (self.app, db_id, self.app, db_id)).fetchone()
+    def _find_pair(self, app_id):
+        return self.db.execute("SELECT db_id, last_synced FROM id_map WHERE app = %s AND app_id = %s",
+                               (self.app, app_id)).fetchone()
+
+    def _find_lost_create(self, contact):
+        """Did push() create this contact and never get the reply? Then link it to its row.
+        Anyone can type our key into the app, so it only counts while we wait for that reply."""
+        our_key = re.fullmatch(r"db-([1-9][0-9]{0,17})", contact["key"] or "")
+        if not our_key:
+            return None
+        db_id = int(our_key[1])
+        linked = self.db.execute("UPDATE id_map SET app_id = %s WHERE app = %s AND db_id = %s AND app_id IS NULL"
+                                 " RETURNING db_id, last_synced", (contact["id"], self.app, db_id)).fetchone()
+        if linked:
+            # The row may have changed or been deleted while we waited, so let push() check it again.
+            self.db.execute("INSERT INTO changes (app, db_id) VALUES (%s,%s)", (self.app, db_id))
+        return linked
 
     def _forget_pair(self, db_id):
         self.db.execute("DELETE FROM id_map WHERE app = %s AND db_id = %s", (self.app, db_id))
@@ -189,8 +209,9 @@ class SyncEngine:
                  LEFT JOIN id_map m ON m.db_id = n.db_id AND m.app = %s
             ORDER BY n.db_id""", (self.app, self.app)).fetchall()
         for db_id, notes, gone, app_id, synced, *ours in rows:
+            ours = clean(ours)
             contact = {"db_id": db_id, "id": app_id, "notes": notes, "row": ours}
-            if (gone and not app_id) or (not gone and ours == synced):
+            if (gone and not app_id) or (app_id and not gone and ours == synced):
                 self._done(contact)   # no news: pull() wrote this, or the edit was undone
             elif gone:
                 work["deleted"].append(contact)
@@ -220,6 +241,11 @@ class SyncEngine:
 
     def _send(self, kind, contacts, did):
         """Send one batch and handle the answer for each contact."""
+        if kind == "created":
+            # Write down what we are about to create. If the reply gets lost, pull() can still tell
+            # which row the new contact belongs to, and what was in it when we sent it.
+            self.db.cursor().executemany("INSERT INTO id_map VALUES (%s,NULL,%s,%s) ON CONFLICT DO NOTHING",
+                                         [(self.app, c["db_id"], Jsonb(c["row"])) for c in contacts])
         for attempt in range(BUSY_TRIES):
             answers = self.connector.write(kind, contacts)
             busy = []
