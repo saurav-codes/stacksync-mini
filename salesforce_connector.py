@@ -26,11 +26,10 @@ class SalesforceConnector:
     def __init__(self, sf, clock, page_size=2000, **options):
         self.clock, self.page_size = clock, page_size
         self.caller = Caller(sf.request, **options)
-        self.near_limit = False
+        self.rest_until = 0
 
     def _call(self, *request):
-        if self.near_limit:
-            self.near_limit = False   # the next run makes one call, to see if a new day has started
+        if self.clock() < self.rest_until:
             raise TryLater("close to the daily call limit")
         status, headers, body = self.caller.call(*request)
         if status == 403 and body[0]["errorCode"] == "REQUEST_LIMIT_EXCEEDED":
@@ -39,7 +38,8 @@ class SalesforceConnector:
             raise RuntimeError(body)
         # Every reply says how much of the day's allowance is gone, like "api-usage=120/15000".
         used, allowed = headers["Sforce-Limit-Info"].split("=")[1].split("/")
-        self.near_limit = int(used) >= int(allowed) * OUR_SHARE
+        if int(used) >= int(allowed) * OUR_SHARE:
+            self.rest_until = self.clock() + 3600   # make no calls for an hour, then look again
         return body
 
     def changes_after(self, _, bookmark):

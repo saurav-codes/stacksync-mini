@@ -112,6 +112,7 @@ push()
 print("  proof: calls used:", sf.used, "of", sf.daily_limit)
 print("The next day, the used calls go back to 0. Next run:")
 sf.used = 0
+clock.now += 24 * 3600
 push()
 
 problem("5. Bad contact", "1 of 200 contacts has an email with no @. Salesforce says no to it.",

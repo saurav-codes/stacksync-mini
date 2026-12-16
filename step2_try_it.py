@@ -35,6 +35,7 @@ print("rows in database:", len(rows(engine)), "| bookmark:", engine.db.execute("
 
 title("2. Next day: the load continues from the bookmark, inside a group of rows that share one second")
 sf.used, sf.daily_limit = 0, 15000
+clock.now += 24 * 3600
 print(engine.pull())
 print("rows in database:", len(rows(engine)), "| id_map rows:", engine.db.execute("SELECT count(*) FROM id_map").fetchone()[0])
 
