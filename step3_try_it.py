@@ -1,9 +1,9 @@
 """Run: uv run step3_try_it.py
 Shows the push half and what makes the sync two-way: no bouncing back, conflicts, retries, issues."""
 import calendar
-import psycopg
 from fake_salesforce import FakeSalesforce
-from sync_engine import DATABASE, SyncEngine
+from salesforce_connector import SalesforceConnector
+from sync_engine import SyncEngine, connect, reset_tables
 
 
 class Clock:
@@ -34,7 +34,7 @@ def edit(db_id, **values):
 
 
 def sf_id(db_id):
-    return engine.db.execute("SELECT sf_id FROM id_map WHERE db_id = %s", (db_id,)).fetchone()[0]
+    return engine.db.execute("SELECT app_id FROM id_map WHERE db_id = %s", (db_id,)).fetchone()[0]
 
 
 def show(db_id):
@@ -47,9 +47,9 @@ def show(db_id):
 
 clock = Clock()
 sf = FakeSalesforce(clock=clock)
-engine = SyncEngine(sf, clock)
-engine.reset_tables()
-app = psycopg.connect(DATABASE, autocommit=True)   # the customer's app: its own connection to Postgres
+reset_tables("salesforce")
+engine = SyncEngine(SalesforceConnector(sf, clock))
+app = connect()   # the customer's app: its own connection to Postgres
 
 title("1. The app adds 450 contacts: push sends them in 3 calls (200 + 200 + 50)")
 app.cursor().executemany("INSERT INTO contacts (first_name, last_name, email, phone) VALUES (%s,%s,%s,%s)",
@@ -102,7 +102,7 @@ edit(4, email="app@example.com", phone="555-APP")
 pull()
 push()
 show(4)
-print("conflicts (db_id, field, winner, kept, lost):")
+print("conflicts (app, db_id, field, winner, kept, lost):")
 for row in engine.db.execute("SELECT * FROM conflicts"):
     print(" ", row)
 
