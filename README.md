@@ -103,5 +103,6 @@ It all lives in `src/stacksync_mini`. A new app needs a new connector with the s
 
 A small version, built in one day with AI help. It has never run on a real Salesforce or NetSuite account. It handles one company and four fields, and it has no timer.
 
+- **[DIAGRAM.md](docs/DIAGRAM.md)**: everything above in one full diagram
 - **[QUESTIONS.md](docs/QUESTIONS.md)**: what is missing, why, and how I would build it
 - **[NOTES.md](docs/NOTES.md)**: every detail, with links to the official docs
