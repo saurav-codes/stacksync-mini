@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stacksync-mini: watch the sync</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f4f5f2, #14171a);
+    --panel: light-dark(#ffffff, #1d2126);
+    --line: light-dark(#d5d8d2, #353b42);
+    --text: light-dark(#1b1f23, #eceeea);
+    --quiet: light-dark(#596068, #a3abb3);
+    --rest: light-dark(#ccd0ca, #454c54);
+    --wait: light-dark(#c77700, #f5a623);
+    --done: light-dark(#157f4d, #35c27f);
+    --bad: light-dark(#c2321f, #ff7361);
+    --accent: light-dark(#2348b8, #93acff);
+    --on-accent: light-dark(#ffffff, #10151f);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 24px; display: grid; gap: 16px; }
+  h1 { font-size: 24px; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+  .intro { color: var(--quiet); margin-top: 4px; text-wrap: pretty; }
+
+  .choices { display: grid; grid-template-columns: auto 1fr; gap: 28px; }
+  .choices h2 { font-size: 14px; font-weight: 600; color: var(--quiet); margin-bottom: 8px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { font: inherit; font-size: 15px; font-weight: 550; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+           border-radius: 8px; padding: 9px 12px; min-height: 44px; cursor: pointer; touch-action: manipulation; }
+  @media (hover: hover) { button:hover:enabled { border-color: var(--text); } }
+  button:active:enabled { transform: scale(0.98); }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  button:disabled { cursor: default; color: var(--quiet); }
+  button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+  .now { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .caption { font-size: 26px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+  .caption.bad { color: var(--bad); }
+  .caption.good { color: var(--done); }
+  .now button { flex: none; }
+
+  .stage { display: grid; grid-template-columns: 1fr 88px 1fr 88px 1fr; align-items: stretch; }
+  .place { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; min-height: 250px; }
+  .place.off { border-color: var(--bad); border-style: dashed; }
+  .place.off .cells { opacity: 0.35; }
+  .place header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+  .place h3 { font-size: 17px; }
+  .place header span { color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .place.off header span { color: var(--bad); font-weight: 600; }
+
+  .card { border-left: 4px solid var(--rest); padding: 5px 10px; margin-bottom: 8px; font-size: 14px; overflow-wrap: anywhere; }
+  .card b { display: block; font-weight: 600; }
+  .card span { display: block; color: var(--quiet); }
+  .card .new { color: var(--text); font-weight: 650; }
+  .wait .new { color: var(--wait); }
+  .done .new { color: var(--done); }
+  .card.wait { border-color: var(--wait); }
+  .card.done { border-color: var(--done); }
+  .dots { display: grid; grid-template-columns: repeat(auto-fill, minmax(9px, 1fr)); gap: 3px; }
+  .dot { aspect-ratio: 1; border-radius: 2px; background: var(--rest); }
+  .dot.wait { background: var(--wait); }
+  .dot.done { background: var(--done); }
+  .dot.none { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+
+  .wire { position: relative; align-self: center; height: 2px; background: var(--line); }
+  .packet { position: absolute; top: 50%; left: 0; width: 18px; height: 18px; margin: -9px; border-radius: 50%; background: var(--accent); }
+  .packet.bad { background: var(--bad); }
+
+  .key { display: flex; flex-wrap: wrap; gap: 6px 20px; color: var(--quiet); font-size: 14px; }
+  .key i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; background: var(--rest); }
+
+  .result { min-height: 52px; }
+  dl { display: flex; flex-wrap: wrap; gap: 14px 36px; }
+  dt { color: var(--quiet); font-size: 14px; }
+  dd { margin: 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .note { color: var(--quiet); font-size: 14px; max-width: 75ch; text-wrap: pretty; }
+
+  @media (max-width: 760px) {
+    main { padding: 16px; gap: 16px; }
+    .choices { grid-template-columns: 1fr; gap: 14px; }
+    .caption { font-size: 20px; }
+    .now { min-height: 78px; }
+    .result { min-height: 0; }
+    dl { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }
+    dt { font-size: 13px; }
+    dd { font-size: 17px; line-height: 1.2; }
+    .stage { grid-template-columns: 1fr; }
+    .place { min-height: 0; padding: 10px 12px; }
+    .wire { justify-self: center; width: 2px; height: 26px; }
+    .packet { left: 50%; top: 0; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 8px; }
+    .card { font-size: 12px; padding: 3px 8px; margin: 0; }
+    .dots { grid-template-columns: repeat(auto-fill, minmax(7px, 1fr)); gap: 2px; }
+  }
+</style>
+
+<main>
+  <div>
+    <h1>One change, three places</h1>
+    <p class="intro">Press a button. The real sync runs on this laptop, then you watch what it did, slowed down.</p>
+  </div>
+
+  <div class="choices">
+    <section>
+      <h2>People change things</h2>
+      <div class="buttons">
+        <button data-run="three_people">3 people</button>
+        <button data-run="many_people">500 people</button>
+      </div>
+    </section>
+    <section>
+      <h2>Things go wrong</h2>
+      <div class="buttons">
+        <button data-run="same_contact">Two people, same contact</button>
+        <button data-run="lost_reply">A reply gets lost</button>
+        <button data-run="app_down">NetSuite goes down</button>
+        <button data-run="too_busy">NetSuite is too busy</button>
+        <button data-run="bad_contact">1 bad contact in 200</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="now">
+    <p class="caption" id="caption" aria-live="polite">Pick what should happen.</p>
+    <button id="skip" hidden>Skip to the end</button>
+  </div>
+
+  <div class="result" id="result"></div>
+
+  <div class="stage" id="stage">
+    <section class="place" data-place="salesforce"><header><h3>Salesforce</h3><span></span></header><div class="cells"></div></section>
+    <div class="wire" data-wire="salesforce"></div>
+    <section class="place" data-place="postgres"><header><h3>Postgres</h3><span></span></header><div class="cells"></div></section>
+    <div class="wire" data-wire="netsuite"></div>
+    <section class="place" data-place="netsuite"><header><h3>NetSuite</h3><span></span></header><div class="cells"></div></section>
+  </div>
+
+  <p class="key"><span><i></i>Not changed</span><span><i style="background:var(--wait)"></i>Changed, not everywhere yet</span><span><i style="background:var(--done)"></i>Changed, and the same in all three</span></p>
+  <p class="note">Postgres is real. Salesforce and NetSuite are fakes on this laptop, so there is no network delay. With the real apps, every call would take longer.</p>
+</main>
+
+<script>
+const PLACES = ["salesforce", "postgres", "netsuite"];
+const caption = document.getElementById("caption"), result = document.getElementById("result");
+const skip = document.getElementById("skip");
+const runButtons = [...document.querySelectorAll("[data-run]")];
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let held, start, touched, small, skipping, wake;   // held: what each place has right now
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const panel = place => document.querySelector(`[data-place="${place}"]`);
+const pause = ms => new Promise(done => { wake = done; setTimeout(done, ms); });
+
+function apply(changes) {
+  const keys = new Set();
+  for (const place of PLACES)
+    for (const [key, values] of Object.entries(changes[place])) { held[place][key] = values; keys.add(key); }
+  return keys;
+}
+
+// Grey: nobody changed it. Orange: changed, but the three places are different. Green: the same in all three.
+function state(key) {
+  if (!touched.has(key)) return "";
+  const [a, b, c] = PLACES.map(place => held[place][key]);
+  return a && same(a, b) && same(b, c) ? "done" : "wait";
+}
+
+function draw(keys) {
+  for (const place of PLACES) {
+    const box = panel(place).querySelector(".cells");
+    box.className = "cells " + (small ? "cards" : "dots");
+    for (const key of keys) {
+      let cell = box.querySelector(`[data-key="${key}"]`);
+      const values = held[place][key];
+      if (!cell) {
+        if (small && !values) continue;
+        cell = document.createElement("div");
+        cell.dataset.key = key;
+        box.append(cell);
+      }
+      cell.className = `${small ? "card" : "dot"} ${values ? state(key) : "none"}`;
+      if (small && values) fillCard(cell, values, start[key]);
+    }
+    if (!panel(place).classList.contains("off"))
+      panel(place).querySelector("header span").textContent = `${Object.keys(held[place]).length} contacts`;
+  }
+}
+
+function fillCard(cell, [first, last, email, phone], old = []) {
+  const line = (tag, text, changed) => {
+    const part = document.createElement(tag);
+    part.textContent = text;
+    if (changed) part.className = "new";
+    return part;
+  };
+  cell.replaceChildren(line("b", `${first} ${last}`, first !== old[0] || last !== old[1]),
+                       line("span", email, email !== old[2]), line("span", phone, phone !== old[3]));
+}
+
+function send(frame, ms) {
+  const wire = document.querySelector(`[data-wire="${frame.app}"]`), packet = document.createElement("div");
+  packet.className = "packet" + (frame.trouble ? " bad" : "");
+  wire.append(packet);
+  const tall = wire.offsetHeight > wire.offsetWidth, length = tall ? wire.offsetHeight : wire.offsetWidth;
+  // Salesforce is on the left of Postgres and NetSuite is on the right.
+  const forward = (frame.app === "salesforce") === (frame.way === "read");
+  const at = part => `translate${tall ? "Y" : "X"}(${(forward ? part : 1 - part) * length}px)`;
+  // A call that fails turns back half way. A lost reply gets there, and is lost on the way back.
+  const path = frame.trouble === "lost" ? [at(0), at(1), at(0.5)] : frame.trouble ? [at(0), at(0.5), at(0.5)] : [at(0), at(1)];
+  packet.animate({ transform: path }, { duration: ms, easing: "ease-in-out" }).finished.then(() => packet.remove());
+}
+
+function mark(frame) {
+  if (frame.kind !== "down" && frame.kind !== "up") return;
+  panel(frame.app).classList.toggle("off", frame.kind === "down");
+  if (frame.kind === "down") panel(frame.app).querySelector("header span").textContent = "Down";
+}
+
+async function play(run) {
+  held = { salesforce: {}, postgres: {}, netsuite: {} };
+  touched = new Set(); skipping = false;
+  const keys = apply(run.start);
+  start = structuredClone(held.postgres);
+  const all = new Set(keys);
+  for (const frame of run.frames) for (const place of PLACES) Object.keys(frame.changes[place]).forEach(key => all.add(key));
+  small = all.size <= 12;
+  for (const place of PLACES) { panel(place).classList.remove("off"); panel(place).querySelector(".cells").replaceChildren(); }
+  draw(small ? keys : all);
+  skip.hidden = false;
+
+  // A long run gets about 12 seconds in total. In a short one, every step gets time to be read.
+  const quick = run.frames.length > 60;
+  for (const frame of run.frames) {
+    const told = !frame.kind || frame.kind === "issue";
+    const ms = quick ? (told && run.frames.length < 250 ? 2200 : 12000 / run.frames.length) : told || frame.kind === "down" || frame.kind === "up" ? 2200 : 1300;
+    caption.textContent = frame.text;
+    caption.classList.toggle("bad", Boolean(frame.trouble) || frame.kind === "down" || frame.kind === "issue");
+    mark(frame);
+    if (frame.kind === "call" && !skipping && !calm) {
+      send(frame, quick ? Math.max(ms, 160) : ms * 0.6);
+      if (!quick) await pause(ms * 0.6);
+    }
+    const changed = apply(frame.changes);
+    changed.forEach(key => touched.add(key));
+    draw(changed);
+    if (!skipping) await pause(frame.kind === "call" && !quick ? ms * 0.4 : ms);
+  }
+  skip.hidden = true;
+  finish(run.result);
+}
+
+function finish(r) {
+  caption.className = "caption " + (r.match ? "good" : "bad");
+  caption.textContent = r.match ? `Done. All ${r.contacts[0]} contacts are the same in all three places.` : "Done. The three places do not match.";
+  const time = r.seconds < 1 ? `${Math.max(1, Math.round(r.seconds * 1000))} ms` : `${r.seconds.toFixed(1)} s`;
+  const facts = [["Changes people made", r.edits], ["Real time to sync", time],
+                 ["Calls to Salesforce", r.calls.salesforce], ["Calls to NetSuite", r.calls.netsuite]];
+  if (r.waited) facts.push(["Waiting we skipped", `${r.waited.toFixed(1)} s`]);
+  if (r.conflicts) facts.push(["Conflicts settled", r.conflicts]);
+  const list = document.createElement("dl");
+  for (const [name, value] of facts) {
+    const item = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = name; dd.textContent = value;
+    item.append(dt, dd); list.append(item);
+  }
+  result.replaceChildren(list);
+}
+
+for (const button of runButtons) button.addEventListener("click", async () => {
+  runButtons.forEach(b => { b.disabled = true; b.setAttribute("aria-pressed", b === button); });
+  result.replaceChildren();
+  caption.className = "caption";
+  caption.textContent = "Running the real sync…";
+  try {
+    const answer = await fetch(`/run/${button.dataset.run}`, { method: "POST" });
+    if (!answer.ok) throw new Error(answer.status);
+    await play(await answer.json());
+  } catch (error) {
+    skip.hidden = true;
+    caption.classList.add("bad");
+    caption.textContent = "The sync could not run. Look at the terminal for the reason.";
+    console.error(error);
+  }
+  runButtons.forEach(b => { b.disabled = false; });
+});
+skip.addEventListener("click", () => { skipping = true; wake(); });
+</script>
+</html>

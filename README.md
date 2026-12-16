@@ -11,6 +11,7 @@ flowchart LR
 
 ```
 createdb stacksync_mini      # once
+uv run live_demo.py          # a page with buttons: watch the sync work, and break it
 uv run step4_try_it.py       # all three in sync
 uv run step5_problems.py     # break it in 8 ways, watch it recover
 ```
