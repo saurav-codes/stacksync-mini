@@ -28,15 +28,13 @@ held after our last read or write. If a side still equals it, that side has no n
 import psycopg
 from psycopg.types.json import Jsonb
 
+from calls import TryLater
+
 DATABASE = "dbname=stacksync_mini"   # a local Postgres database
 FIELDS = ["first_name", "last_name", "email", "phone"]   # the fields we copy
 # Who wins when both sides changed the same field. A business choice, not a technical one.
 OWNER = {"first_name": "salesforce", "last_name": "salesforce", "email": "salesforce", "phone": "database"}
 BUSY_TRIES = 4    # the first try plus 3 retries
-
-
-class OutOfCalls(Exception):
-    """The app won't take more API calls for now."""
 
 
 def connect():
@@ -80,7 +78,7 @@ class SyncEngine:
         """Apply every change in the app since the bookmark. Returns what it did."""
         did = {"created": 0, "updated": 0, "deleted": 0, "unchanged": 0, "api_calls": 0,
                "stopped": "caught up"}
-        calls_before = self.connector.calls
+        calls_before = self.connector.caller.count
         bookmark = self.db.execute("SELECT changed_at, app_id FROM bookmark WHERE app = %s",
                                    (self.app,)).fetchone()
         try:
@@ -92,9 +90,9 @@ class SyncEngine:
                         self.db.execute("INSERT INTO bookmark VALUES (%s,%s,%s) ON CONFLICT (app) DO UPDATE"
                                         " SET changed_at = EXCLUDED.changed_at, app_id = EXCLUDED.app_id",
                                         (self.app, *page[-1]["bookmark"]))
-        except OutOfCalls:
-            did["stopped"] = "out of API calls"   # the bookmark is saved, so the next pull goes on from here
-        did["api_calls"] = self.connector.calls - calls_before
+        except TryLater as reason:
+            did["stopped"] = str(reason)   # the bookmark is saved, so the next pull goes on from here
+        did["api_calls"] = self.connector.caller.count - calls_before
         return did
 
     def _apply(self, contact):
@@ -161,7 +159,7 @@ class SyncEngine:
         """Send every change in Postgres the app doesn't have yet. Returns what it did."""
         did = {"created": 0, "updated": 0, "deleted": 0, "busy": 0, "issues": 0,
                "api_calls": 0, "stopped": "caught up"}
-        calls_before = self.connector.calls
+        calls_before = self.connector.caller.count
         work = {"created": [], "updated": [], "deleted": []}
 
         # Read only the rows the trigger wrote down, not the whole table. Five edits to one row
@@ -191,9 +189,9 @@ class SyncEngine:
             for kind, contacts in work.items():
                 for i in range(0, len(contacts), size):
                     self._send(kind, contacts[i:i + size], did)
-        except OutOfCalls:
-            did["stopped"] = "out of API calls"   # the notes not sent are still there for the next push
-        did["api_calls"] = self.connector.calls - calls_before
+        except TryLater as reason:
+            did["stopped"] = str(reason)   # the notes not sent are still there for the next push
+        did["api_calls"] = self.connector.caller.count - calls_before
         return did
 
     def _done(self, contact):
@@ -204,7 +202,7 @@ class SyncEngine:
 
     def _send(self, kind, contacts, did):
         """Send one batch and handle the answer for each contact."""
-        for _ in range(BUSY_TRIES):
+        for attempt in range(BUSY_TRIES):
             answers = self.connector.write(kind, contacts)
             busy = []
             with self.db.transaction():
@@ -228,5 +226,6 @@ class SyncEngine:
             if not busy:
                 return
             did["busy"] += len(busy)
-            contacts = busy            # a real system waits here, longer each time, plus a random bit
+            contacts = busy
+            self.connector.caller.wait(attempt)   # longer each time
         did["stopped"] = "some rows are still busy and wait for the next push"

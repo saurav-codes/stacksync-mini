@@ -48,7 +48,7 @@ def show(db_id):
 clock = Clock()
 sf = FakeSalesforce(clock=clock)
 reset_tables("salesforce")
-engine = SyncEngine(SalesforceConnector(sf, clock))
+engine = SyncEngine(SalesforceConnector(sf, clock, sleep=lambda seconds: None))
 app = connect()   # the customer's app: its own connection to Postgres
 
 title("1. The app adds 450 contacts: push sends them in 3 calls (200 + 200 + 50)")

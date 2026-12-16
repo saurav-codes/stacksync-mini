@@ -7,29 +7,36 @@ it into the calls one app understands. Every connector has the same three things
   changes_after(bookmark)  gives pages of contacts that changed after the bookmark, oldest first
   write(kind, contacts)    creates, updates or deletes contacts, and says what happened to each
 """
+from calls import Caller, TryLater
 from fake_salesforce import API, to_api_time
-from sync_engine import OutOfCalls
 
 # Our column name -> Salesforce's field name.
 FIELDS = {"first_name": "FirstName", "last_name": "LastName", "email": "Email", "phone": "Phone"}
 ALREADY_GONE = ("ENTITY_IS_DELETED", "INVALID_CROSS_REFERENCE_KEY")   # in the recycle bin, or gone for good
+OUR_SHARE = 0.9    # stop at 90% of the daily calls. The customer's other tools need some too.
 
 
 class SalesforceConnector:
     name = "salesforce"
     batch = 200        # the most records Salesforce takes in one write call
 
-    def __init__(self, sf, clock, page_size=2000):
-        self.sf, self.clock, self.page_size = sf, clock, page_size
-        self.calls = 0
+    def __init__(self, sf, clock, page_size=2000, **options):
+        self.clock, self.page_size = clock, page_size
+        self.caller = Caller(sf.request, **options)
+        self.near_limit = False
 
     def _call(self, *request):
-        status, _, body = self.sf.request(*request)
+        if self.near_limit:
+            self.near_limit = False   # the next run makes one call, to see if a new day has started
+            raise TryLater("close to the daily call limit")
+        status, headers, body = self.caller.call(*request)
         if status == 403 and body[0]["errorCode"] == "REQUEST_LIMIT_EXCEEDED":
-            raise OutOfCalls
+            raise TryLater("out of API calls for today")
         if status != 200:
             raise RuntimeError(body)
-        self.calls += 1
+        # Every reply says how much of the day's allowance is gone, like "api-usage=120/15000".
+        used, allowed = headers["Sforce-Limit-Info"].split("=")[1].split("/")
+        self.near_limit = int(used) >= int(allowed) * OUR_SHARE
         return body
 
     def changes_after(self, bookmark):
