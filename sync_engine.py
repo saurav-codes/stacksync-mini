@@ -33,6 +33,7 @@ SYNCED = ["FirstName", "LastName", "Email", "Phone"]   # the fields we copy
 OWNER = {"FirstName": "salesforce", "LastName": "salesforce", "Email": "salesforce", "Phone": "database"}
 BATCH = 200       # the most records Salesforce takes in one write call
 LOCK_TRIES = 4    # the first try plus 3 retries
+ALREADY_GONE = ("ENTITY_IS_DELETED", "INVALID_CROSS_REFERENCE_KEY")   # in the recycle bin, or gone for good
 
 
 class SyncEngine:
@@ -238,7 +239,7 @@ class SyncEngine:
                         locked.append(item)   # its change ids stay, so it can't get lost
                         continue
                     self._done(db_id, change_ids)
-                    if kind == "deleted" and (not error or error["statusCode"] == "ENTITY_IS_DELETED"):
+                    if kind == "deleted" and (not error or error["statusCode"] in ALREADY_GONE):
                         self.db.execute("DELETE FROM id_map WHERE db_id = %s", (db_id,))
                         did["deleted"] += 1
                     elif error:

@@ -257,8 +257,11 @@ class FakeSalesforce:
         now, results = self.clock(), []
         for i in ids:
             found = self.db.execute("SELECT IsDeleted FROM contact WHERE Id = ?", (i,)).fetchone()
-            if not found or found[0]:
-                results.append({"id": i, **error("ENTITY_IS_DELETED", "entity is deleted", [])})
+            if not found:
+                results.append(error("INVALID_CROSS_REFERENCE_KEY", "invalid cross reference id", []))
+                continue
+            if found[0]:
+                results.append(error("ENTITY_IS_DELETED", "entity is deleted", []))
                 continue
             # Soft delete: the row goes to the recycle bin and gets a new SystemModstamp.
             self.db.execute("UPDATE contact SET IsDeleted = 1, SystemModstamp = ? WHERE Id = ?", (now, i))
