@@ -81,6 +81,10 @@ Our side is a real Postgres database. Only Salesforce is fake, and it keeps its 
 - One object (Contact), one query shape, no auth, no SOQL parser.
 - Lock errors are random at a rate you set; in real orgs they come from parent records and triggers.
 - The bookmark query (`... OR (SystemModstamp = <time> AND Id > '<id>')`) is not tested on a real org. The docs cover each part, but not the whole query, and not whether `Id >` follows the same order as `ORDER BY Id`.
+- A delete gives the contact a new `SystemModstamp` here. Our delete sync depends on that, and the docs don't say it plainly, so it needs a test on a real org.
+- Creating a contact with the External Id of one in the recycle bin is refused here. The docs don't say what really happens.
+- No `AccountId`, so on a real org the contacts we create would belong to no account.
+- No length limits on names, emails or phones.
 - Query results are frozen when the query runs, and page sizes are exact.
 - No Bulk API 2.0 (the async CSV API for millions of rows) yet. A real backfill of millions of records would use it.
 
