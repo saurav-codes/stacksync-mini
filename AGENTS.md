@@ -29,7 +29,7 @@ To add an app, write one connector with the parts in `connectors/__init__.py`. I
 
 ## Never break these
 
-- Save contacts and the bookmark in one transaction.
+- Save contacts and `last_read` in one transaction.
 - Every write must be safe to send twice. Save the create key before sending a new contact.
 - Push only to an app whose pull caught up.
 - A value that loses goes to `conflicts`. A contact an app refuses goes to `issues`. Nothing disappears silently.
