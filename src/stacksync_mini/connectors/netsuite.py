@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from stacksync_mini.calls import Caller, Reply
-from stacksync_mini.contact import Answer, AppContact, Bookmark, Change, Kind, Refused, Saved
+from stacksync_mini.contact import Answer, AppContact, Change, Kind, LastRead, Refused, Saved
 from stacksync_mini.fakes.netsuite import CONTACT, SUITEQL, FakeNetSuite
 
 # Our field -> NetSuite's field. When we read, NetSuite writes it in lower case.
@@ -34,17 +34,17 @@ class NetSuiteConnector:
 
     # ---------- read ----------
 
-    def changes_after(self, list_name: str, bookmark: Bookmark | None) -> Iterator[list[AppContact]]:
+    def changes_after(self, list_name: str, last_read: LastRead | None) -> Iterator[list[AppContact]]:
         # Contacts from the current second wait for the next pull, as in Salesforce.
         this_second = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(self.clock()))
         while True:
-            page = self._ask(self._query(list_name, bookmark))
+            page = self._ask(self._query(list_name, last_read))
             ready = [record for record in page["items"] if record["changed"] < this_second]
             yield [self._to_contact(record, deleted=list_name == "deleted") for record in ready]
             if not page["hasMore"] or len(ready) < len(page["items"]):
                 return
             # Go on from the last contact we read. Page numbers shift when contacts change.
-            bookmark = ready[-1]["changed"], ready[-1]["id"]
+            last_read = ready[-1]["changed"], ready[-1]["id"]
 
     def _ask(self, query: str) -> Any:
         status, _, body = self.caller.call(
@@ -58,28 +58,28 @@ class NetSuiteConnector:
             raise RuntimeError(body)
         return body
 
-    def _query(self, list_name: str, bookmark: Bookmark | None) -> str:
+    def _query(self, list_name: str, last_read: LastRead | None) -> str:
         if list_name == "deleted":
-            after = f" AND ({self._after('deleteddate', 'recordid', bookmark)})" if bookmark else ""
+            after = f" AND ({self._after('deleteddate', 'recordid', last_read)})" if last_read else ""
             return (
                 f"SELECT recordid AS id, TO_CHAR(deleteddate, {TIME}) AS changed FROM deletedrecord"
                 f" WHERE scriptid = 'contact'{after} ORDER BY deleteddate, recordid"
             )
-        after = f" WHERE {self._after('lastmodifieddate', 'id', bookmark)}" if bookmark else ""
+        after = f" WHERE {self._after('lastmodifieddate', 'id', last_read)}" if last_read else ""
         return (
             f"SELECT id, firstname, lastname, email, phone, externalid, TO_CHAR(lastmodifieddate, {TIME})"
             f" AS changed FROM contact{after} ORDER BY lastmodifieddate, id"
         )
 
-    def _after(self, date_column: str, id_column: str, bookmark: Bookmark) -> str:
-        date = f"TO_DATE('{bookmark[0]}', {TIME})"
-        return f"{date_column} > {date} OR ({date_column} = {date} AND {id_column} > {bookmark[1]})"
+    def _after(self, date_column: str, id_column: str, last_read: LastRead) -> str:
+        date = f"TO_DATE('{last_read[0]}', {TIME})"
+        return f"{date_column} > {date} OR ({date_column} = {date} AND {id_column} > {last_read[1]})"
 
     def _to_contact(self, record: dict[str, Any], deleted: bool) -> AppContact:
         return AppContact(
             app_id=record["id"],
             values=[record.get(name.lower()) for name in NAMES.values()],
-            bookmark=(record["changed"], record["id"]),
+            last_read=(record["changed"], record["id"]),
             deleted=deleted,
             create_key=record.get("externalid"),
         )

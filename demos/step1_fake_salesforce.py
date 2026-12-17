@@ -29,7 +29,7 @@ print(
     pages,
     "| distinct SystemModstamp values in 2,500 rows:",
     len(stamps),
-    "(so a bookmark needs the Id too)",
+    "(so the last read needs the Id too)",
 )
 
 title("2. Bulk writes: 201 records is refused, 200 is the cap")

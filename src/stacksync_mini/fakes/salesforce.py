@@ -16,7 +16,7 @@ like the real REST API, including the behaviour that makes syncing hard:
 
 Only one query shape is understood (it is the one a sync needs):
   SELECT <fields> FROM Contact [WHERE SystemModstamp >= <datetime>] ORDER BY SystemModstamp, Id
-and its bookmark form, which continues after one exact record:
+and the form that goes on after the last contact we read:
   ... WHERE SystemModstamp > <t> OR (SystemModstamp = <t> AND Id > '<id>') ORDER BY SystemModstamp, Id
 """
 
@@ -155,7 +155,7 @@ class FakeSalesforce:
     # ---------- reads ----------
 
     def _query(self, soql: str, include_deleted: bool, headers: dict[str, str]) -> tuple[int, Any]:
-        # The optional OR (...) part is the sync's bookmark: "everything after this timestamp and Id".
+        # The optional OR (...) part is where the sync stopped: "everything after this timestamp and Id".
         m = re.fullmatch(
             r"SELECT (.+) FROM Contact(?: WHERE SystemModstamp (>=|>) (\S+)"
             r"(?: OR \(SystemModstamp = (\S+) AND Id > '(\w+)'\))?)?"

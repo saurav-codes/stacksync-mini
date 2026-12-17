@@ -161,7 +161,7 @@
   <section class="inside">
     <h3>Inside the sync</h3>
     <div class="log" id="log" tabindex="0" aria-label="What ran"></div>
-    <h4>bookmark <small>where we stopped reading</small></h4><div id="bookmark"></div>
+    <h4>last_read <small>the last contact we read in each app</small></h4><div id="last_read"></div>
     <h4>conflicts <small>values that lost</small> <span id="conflict-count"></span></h4><div id="conflicts"></div>
     <h4>issues <small>contacts an app refused</small></h4><div id="issues"></div>
   </section>
@@ -259,7 +259,7 @@ function drawTables(tables) {
     b.textContent = count;
     box.replaceChildren(...(count ? [b, count === 1 ? " note" : " notes"] : []));
   }
-  lines("bookmark", tables.bookmark.map(([app, list, time, id]) => `${APPS[app]}, ${list}: ${time}, id ${id}`));
+  lines("last_read", tables.last_read.map(([app, list, time, id]) => `${APPS[app]}, ${list}: ${time}, id ${id}`));
   lines("conflicts", tables.conflicts.map(([row, field, kept, lost]) => `Contact ${row}, ${field}: kept ${kept}, lost ${lost}`));
   lines("issues", tables.issues.map(([app, row, code]) => `Contact ${row} in ${APPS[app]}: ${code}`));
   document.getElementById("conflict-count").textContent = tables.conflict_count || "";

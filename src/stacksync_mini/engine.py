@@ -22,10 +22,10 @@ from stacksync_mini.contact import (
     FIELDS,
     Answer,
     AppContact,
-    Bookmark,
     Busy,
     Change,
     Kind,
+    LastRead,
     Refused,
     Saved,
     Values,
@@ -74,16 +74,16 @@ class SyncEngine:
             for list_name in self.connector.lists:
                 self._pull_list(list_name, report)
         except TryLater as reason:
-            stopped = str(reason)  # the bookmark is saved, so the next pull goes on from there
+            stopped = str(reason)  # the last contact we read is saved, so the next pull goes on from there
         return {**report, "api_calls": self.connector.caller.count - calls_before, "stopped": stopped}
 
     def _pull_list(self, list_name: str, report: Report) -> None:
-        for page in self.connector.changes_after(list_name, self._read_bookmark(list_name)):
-            with self.db.transaction():  # save the contacts and the bookmark together, or not at all
+        for page in self.connector.changes_after(list_name, self._find_last_read(list_name)):
+            with self.db.transaction():  # save the contacts and the last read together, or not at all
                 for contact in page:
                     report[self._save_contact(contact)] += 1
                 if page:
-                    self._move_bookmark(list_name, page[-1].bookmark)
+                    self._save_last_read(list_name, page[-1].last_read)
 
     def _save_contact(self, contact: AppContact) -> str:
         """Save one contact from the app. Returns what happened."""
@@ -304,16 +304,16 @@ class SyncEngine:
     def _forget_pair(self, db_id: int) -> None:
         self.db.execute("DELETE FROM id_map WHERE app = %s AND db_id = %s", (self.app, db_id))
 
-    def _read_bookmark(self, list_name: str) -> Bookmark | None:
-        bookmark: Bookmark | None = self.db.execute(
-            "SELECT changed_at, app_id FROM bookmark WHERE app = %s AND list = %s", (self.app, list_name)
+    def _find_last_read(self, list_name: str) -> LastRead | None:
+        last_read: LastRead | None = self.db.execute(
+            "SELECT changed_at, app_id FROM last_read WHERE app = %s AND list = %s", (self.app, list_name)
         ).fetchone()
-        return bookmark
+        return last_read
 
-    def _move_bookmark(self, list_name: str, bookmark: Bookmark) -> None:
+    def _save_last_read(self, list_name: str, last_read: LastRead) -> None:
         self.db.execute(
-            "INSERT INTO bookmark (app, list, changed_at, app_id) VALUES (%s, %s, %s, %s)"
+            "INSERT INTO last_read (app, list, changed_at, app_id) VALUES (%s, %s, %s, %s)"
             " ON CONFLICT (app, list)"
             " DO UPDATE SET changed_at = EXCLUDED.changed_at, app_id = EXCLUDED.app_id",
-            (self.app, list_name, *bookmark),
+            (self.app, list_name, *last_read),
         )

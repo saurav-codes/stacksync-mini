@@ -6,7 +6,7 @@ from typing import Literal
 FIELDS = ["first_name", "last_name", "email", "phone"]  # the fields we sync, in this order everywhere
 
 type Values = list[str | None]  # one value for each field in FIELDS
-type Bookmark = tuple[str, str]  # the time and the id of the last contact we read
+type LastRead = tuple[str, str]  # when the last contact we read changed, and its id
 type Kind = Literal["created", "updated", "deleted"]
 
 
@@ -16,7 +16,7 @@ class AppContact:
 
     app_id: str
     values: Values
-    bookmark: Bookmark
+    last_read: LastRead  # if this is the last contact we read, we save this
     deleted: bool = False
     create_key: str | None = None  # the key we put on it, if we created it
 

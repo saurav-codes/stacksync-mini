@@ -3,8 +3,8 @@
 no reply      It may or may not have worked. Send it again. That is safe, because every write
               we make gives the same result when it is sent twice.
 app is busy   It says 429 (too many calls) or 503 (down for a moment). Wait, then try again.
-still bad     Stop this run with TryLater. Nothing is lost: we still have the bookmark and the
-              notes, so the next run goes on from the same place.
+still bad     Stop this run with TryLater. Nothing is lost: we still know the last contact we read, and
+              we still have the notes, so the next run goes on from the same place.
 """
 
 import random

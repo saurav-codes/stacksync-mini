@@ -14,7 +14,8 @@ links, the 100,000 row query cap, the unique contact name rule, and RCRD_HAS_BEE
 All times here are UTC in whole seconds. The real deletedrecord table shows Pacific time. The docs do
 not settle which time zone TO_CHAR(lastmodifieddate) prints, so check that on a real account.
 
-Two query shapes work, with an optional bookmark. D is TO_DATE('<time>', 'YYYY-MM-DD HH24:MI:SS'):
+Two query shapes work. The optional part goes on after the last contact we read.
+D is TO_DATE('<time>', 'YYYY-MM-DD HH24:MI:SS'):
   SELECT <columns> FROM contact
     [WHERE lastmodifieddate > D OR (lastmodifieddate = D AND id > 5)] ORDER BY lastmodifieddate, id
   SELECT <columns> FROM deletedrecord WHERE scriptid = 'contact'

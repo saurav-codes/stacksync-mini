@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from stacksync_mini.calls import Caller, TryLater
-from stacksync_mini.contact import Answer, AppContact, Bookmark, Busy, Change, Kind, Refused, Saved
+from stacksync_mini.contact import Answer, AppContact, Busy, Change, Kind, LastRead, Refused, Saved
 from stacksync_mini.fakes.salesforce import API, FakeSalesforce, to_api_time
 
 # Our field -> Salesforce's field.
@@ -30,15 +30,15 @@ class SalesforceConnector:
 
     # ---------- read ----------
 
-    def changes_after(self, list_name: str, bookmark: Bookmark | None) -> Iterator[list[AppContact]]:
-        # More contacts can still get the current second, some with a smaller id than our bookmark.
+    def changes_after(self, list_name: str, last_read: LastRead | None) -> Iterator[list[AppContact]]:
+        # More contacts can still get the current second, some with a smaller id than the last one we read.
         # We would skip those, so contacts from this second wait for the next pull.
         this_second = to_api_time(self.clock())
         # queryAll, not query: only queryAll shows deleted contacts.
         page = self._call(
             "GET",
             f"{API}/queryAll",
-            params={"q": self._query(bookmark)},
+            params={"q": self._query(last_read)},
             headers={"Sforce-Query-Options": f"batchSize={self.page_size}"},
         )
         while True:
@@ -48,12 +48,12 @@ class SalesforceConnector:
                 return
             page = self._call("GET", page["nextRecordsUrl"])
 
-    def _query(self, bookmark: Bookmark | None) -> str:
+    def _query(self, last_read: LastRead | None) -> str:
         fields = ", ".join(NAMES.values())
         where = ""
-        if bookmark:
+        if last_read:
             # The time alone is not enough: thousands of contacts can share one second.
-            time, last_id = bookmark[0][:19] + "Z", bookmark[1]
+            time, last_id = last_read[0][:19] + "Z", last_read[1]
             where = f" WHERE SystemModstamp > {time} OR (SystemModstamp = {time} AND Id > '{last_id}')"
         return (
             f"SELECT Id, {fields}, External_Id__c, IsDeleted, SystemModstamp FROM Contact{where}"
@@ -64,7 +64,7 @@ class SalesforceConnector:
         return AppContact(
             app_id=record["Id"],
             values=[record[name] for name in NAMES.values()],
-            bookmark=(record["SystemModstamp"], record["Id"]),
+            last_read=(record["SystemModstamp"], record["Id"]),
             deleted=record["IsDeleted"],
             create_key=record["External_Id__c"],
         )

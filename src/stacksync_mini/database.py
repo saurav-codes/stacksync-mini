@@ -3,7 +3,7 @@
 contacts     the customer's own table
 changes      notes: "this row changed". Postgres writes them, one for each app
 id_map       which contact in which app is which row, and the values we last synced
-bookmark     where we stopped reading in each app
+last_read    the last contact we read in each app, so the next pull goes on from there
 issues       rows an app refused, and why
 conflicts    the value that lost when both sides changed the same field
 """
@@ -14,7 +14,7 @@ from psycopg import sql
 DATABASE = "dbname=stacksync_mini"
 
 TABLES = """
-    DROP TABLE IF EXISTS contacts, changes, id_map, bookmark, issues, conflicts;
+    DROP TABLE IF EXISTS contacts, changes, id_map, last_read, issues, conflicts;
 
     CREATE TABLE contacts (
         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -31,7 +31,7 @@ TABLES = """
         app TEXT, app_id TEXT, db_id BIGINT, last_synced JSONB, create_key TEXT,
         PRIMARY KEY (app, db_id), UNIQUE (app, app_id));
 
-    CREATE TABLE bookmark (
+    CREATE TABLE last_read (
         app TEXT, list TEXT, changed_at TEXT, app_id TEXT,
         PRIMARY KEY (app, list));
 

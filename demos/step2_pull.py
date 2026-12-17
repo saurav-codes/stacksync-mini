@@ -29,11 +29,11 @@ print(engine.pull())
 print(
     "rows in database:",
     len(rows(engine)),
-    "| bookmark:",
-    engine.db.execute("SELECT changed_at, app_id FROM bookmark").fetchone(),
+    "| last read:",
+    engine.db.execute("SELECT changed_at, app_id FROM last_read").fetchone(),
 )
 
-title("2. Next day: the load continues from the bookmark, inside a group of rows that share one second")
+title("2. Next day: the load goes on from the last contact it read, inside rows that share one second")
 sf.used, sf.daily_limit = 0, 15000
 clock.now += 24 * 3600
 print(engine.pull())

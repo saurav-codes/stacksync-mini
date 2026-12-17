@@ -46,7 +46,9 @@ class RecordedEngine(SyncEngine):
         self.simulation = simulation
 
     def pull(self) -> Report:
-        return self.simulation.record_step(f"Pull from {NAMES[self.app]}", "read our bookmark", super().pull)
+        return self.simulation.record_step(
+            f"Pull from {NAMES[self.app]}", "find the last contact we read", super().pull
+        )
 
     def push(self) -> Report:
         return self.simulation.record_step(f"Push to {NAMES[self.app]}", "read our notes", super().push)
@@ -236,8 +238,8 @@ class Simulation:
 
         return {
             "notes": dict(ask("SELECT app, count(DISTINCT db_id) FROM changes GROUP BY app")),
-            "bookmark": ask(
-                "SELECT app, list, right(left(changed_at, 19), 8), app_id FROM bookmark"
+            "last_read": ask(
+                "SELECT app, list, right(left(changed_at, 19), 8), app_id FROM last_read"
                 " ORDER BY app DESC, list"
             ),
             "conflicts": ask("SELECT db_id, field, kept, lost FROM conflicts ORDER BY ctid DESC LIMIT 3"),
