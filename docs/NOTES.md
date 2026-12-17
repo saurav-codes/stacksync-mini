@@ -38,8 +38,8 @@ Start with the [README](../README.md). This file is for looking things up.
 
 - **`request()`** is the only door in, like HTTP. It returns `(status, headers, json)`. Every call costs one request from a daily allowance, and every response carries `Sforce-Limit-Info: api-usage=used/max`, so a client can slow down before it hits the wall.
 - **Ids** are 18 characters. `003` means Contact. The last 3 characters are a checksum of which letters are uppercase, so tools that ignore case can still tell two Ids apart.
-- **Queries** understand one shape only, the one a sync needs: `SELECT ... FROM Contact WHERE SystemModstamp >= <time> ORDER BY SystemModstamp, Id`, plus its bookmark form `WHERE SystemModstamp > <time> OR (SystemModstamp = <time> AND Id > '<id>')`. Results come in pages (default 2,000, you can ask for 200 to 2,000 with `Sforce-Query-Options: batchSize=N`). If there is more, the response has `done: false` and a `nextRecordsUrl` to fetch the next page.
-- **Timestamps are whole seconds.** A data import of 2,500 rows gives all 2,500 the same `SystemModstamp`. So a sync bookmark of "last timestamp seen" is not enough; it needs "last timestamp and last Id".
+- **Queries** understand one shape only, the one a sync needs: `SELECT ... FROM Contact WHERE SystemModstamp >= <time> ORDER BY SystemModstamp, Id`, plus the form that goes on from `last_read` `WHERE SystemModstamp > <time> OR (SystemModstamp = <time> AND Id > '<id>')`. Results come in pages (default 2,000, you can ask for 200 to 2,000 with `Sforce-Query-Options: batchSize=N`). If there is more, the response has `done: false` and a `nextRecordsUrl` to fetch the next page.
+- **Timestamps are whole seconds.** A data import of 2,500 rows gives all 2,500 the same `SystemModstamp`. So `last_read` holding only the "last timestamp seen" is not enough; it needs "last timestamp and last Id".
 - **Collections** write up to 200 records per call. With `allOrNone: false` (the default) each record succeeds or fails on its own, and the response has one result per record, in the same order. With `allOrNone: true` one failure rolls back all of them.
 - **Per-record errors** the fake produces: `INVALID_EMAIL_ADDRESS` and `REQUIRED_FIELD_MISSING` (bad data, retrying won't help), `UNABLE_TO_LOCK_ROW` (someone else holds the row, retrying usually works), `INVALID_FIELD_FOR_INSERT_UPDATE` (you tried to write a read-only field like `Name`), `DUPLICATE_VALUE`, `ENTITY_IS_DELETED`.
 - **Upsert by `External_Id__c`** creates the record the first time and updates it after that. Same call twice, still one record. This is the main tool against duplicates.
@@ -64,7 +64,7 @@ Start with the [README](../README.md). This file is for looking things up.
 
 - One object (Contact), one query shape, no auth, no SOQL parser.
 - Lock errors are random at a rate you set; in real orgs they come from parent records and triggers.
-- The bookmark query (`... OR (SystemModstamp = <time> AND Id > '<id>')`) is not tested on a real org. The docs cover each part, but not the whole query, and not whether `Id >` follows the same order as `ORDER BY Id`.
+- The query that goes on from `last_read` (`... OR (SystemModstamp = <time> AND Id > '<id>')`) is not tested on a real org. The docs cover each part, but not the whole query, and not whether `Id >` follows the same order as `ORDER BY Id`.
 - A delete gives the contact a new `SystemModstamp` here. Our delete sync depends on that, and the docs don't say it plainly, so it needs a test on a real org.
 - Creating a contact with the External Id of one in the recycle bin is refused here. The docs don't say what really happens.
 - No `AccountId`, so on a real org the contacts we create would belong to no account.
@@ -76,7 +76,7 @@ Start with the [README](../README.md). This file is for looking things up.
 
 1. **Why build a fake instead of using a Salesforce developer org?** It's fast, free, repeatable, and I can force the hard cases (lock errors, limits, ties) on demand. A real org is the next test, not the first.
 2. **Why poll `SystemModstamp` and not `LastModifiedDate`?** `LastModifiedDate` is for changes by a user. `SystemModstamp` also moves when Salesforce's own background code changes a record, so it misses less.
-3. **Why does the bookmark need the Id too?** Timestamps are whole seconds and imports stamp thousands of rows with the same second. With only a timestamp, `>` skips the rest of that second and `>=` reads the whole second again on every poll. `(SystemModstamp, Id)` gives a strict order.
+3. **Why does `last_read` need the Id too?** Timestamps are whole seconds and imports stamp thousands of rows with the same second. With only a timestamp, `>` skips the rest of that second and `>=` reads the whole second again on every poll. `(SystemModstamp, Id)` gives a strict order.
 4. **What do you do with a partial failure in a 200-record call?** Read the result per record. Retry only `UNABLE_TO_LOCK_ROW` and similar, waiting longer each time. Bad data like `INVALID_EMAIL_ADDRESS` goes to a list of issues for a human, because retrying it only burns API calls.
 5. **How do you avoid running out of API calls?** Batch 200 per call, ask for big query pages, skip records that didn't really change, watch `Sforce-Limit-Info`, and slow down before the limit, not after the 403.
 
@@ -87,7 +87,7 @@ Start with the [README](../README.md). This file is for looking things up.
 ```
         Salesforce (fake)                         our database (Postgres)
               |
-              |  GET /queryAll   "everything after the bookmark, oldest first"
+              |  GET /queryAll   "everything after last_read, oldest first"
               v
      +------------------+        per record            +----------------------------+
      |  pull()          | ---------------------------> | id_map                     |
@@ -102,18 +102,18 @@ Start with the [README](../README.md). This file is for looking things up.
               v
      after each page, in ONE transaction with the rows:
      +----------------------------------+
-     | bookmark: (SystemModstamp, Id)   |   "the last record I applied"
+     | last_read: (SystemModstamp, Id)  |   "the last record I read"
      +----------------------------------+
 ```
 
-- **One loop does both jobs.** The first load is just a pull with no bookmark. Every later poll is a pull with one.
-- **The bookmark is two values.** 2,500 imported rows share one second, so the next query says "later than this second, or this second with a bigger Id". Demo 2 stops and resumes in the middle of such a group and loses nothing.
-- **The bookmark is saved with the data.** Rows, id_map and bookmark commit together after each page. A crash can't leave the bookmark ahead of the data.
+- **One loop does both jobs.** The first load is just a pull with no `last_read`. Every later poll is a pull with one.
+- **`last_read` is two values.** 2,500 imported rows share one second, so the next query says "later than this second, or this second with a bigger Id". Demo 2 stops and resumes in the middle of such a group and loses nothing.
+- **`last_read` is saved with the data.** Rows, id_map and `last_read` commit together after each page. A crash can't leave `last_read` ahead of the data.
 - **The id_map answers "have I seen this record?"** Not in the map means insert. In the map means update that exact row. Applying the same record twice gives the same result.
 - **The last synced values save writes.** The id_map keeps the copied fields as Salesforce last had them. Automation moves `SystemModstamp` without changing them, so the record comes back, the values match, and nothing is written.
 - **Deletes come from `/queryAll`.** A deleted record shows up with `IsDeleted = true`. The database row is flagged, not removed.
-- **Rows from the current second wait.** More rows can still get that same second, some with a smaller Id than the bookmark. Skipping the current second until it is over closes that hole.
-- **Out of API calls means pause.** A 403 stops the pull with the bookmark saved. Data is late, not lost.
+- **Rows from the current second wait.** More rows can still get that same second, some with a smaller Id than the one in `last_read`. Skipping the current second until it is over closes that hole.
+- **Out of API calls means pause.** A 403 stops the pull with `last_read` saved. Data is late, not lost.
 
 ### What is simplified in step 2
 
@@ -125,10 +125,10 @@ Start with the [README](../README.md). This file is for looking things up.
 ### Questions a CTO may ask about step 2
 
 1. **Why an id_map and not just a Salesforce Id column on the table?** The customer's table has its own keys and I shouldn't force my columns into it. The map also holds sync state (the last synced values), and step 3 needs the lookup in both directions.
-2. **What happens if it crashes in the middle of a page?** Nothing was committed for that page, including the bookmark. The next pull reads the page again and applies it, and the id_map makes that safe.
+2. **What happens if it crashes in the middle of a page?** Nothing was committed for that page, including `last_read`. The next pull reads the page again and applies it, and the id_map makes that safe.
 3. **Why compare values and not `LastModifiedDate`?** Dates tell me the record was touched, not that my fields changed. The saved values are exactly the fields I copy. A hash would be smaller, but step 3 needs the old values to merge.
 4. **How do you find deletes after the recycle bin is emptied?** I don't, here. A hard-deleted record never comes back from `/queryAll`. The real answer is a full check from time to time that compares the Ids on both sides.
-5. **Does this hold at 20 million rows?** The bookmark and the map do. The transport doesn't: REST pages would burn the daily allowance, so the first load moves to Bulk API 2.0, and live changes get their own lane so they don't wait behind it.
+5. **Does this hold at 20 million rows?** `last_read` and the map do. The transport doesn't: REST pages would burn the daily allowance, so the first load moves to Bulk API 2.0, and live changes get their own lane so they don't wait behind it.
 
 ---
 
@@ -205,7 +205,7 @@ The apps never talk to each other. A change in NetSuite lands in Postgres. The t
 | | Salesforce | NetSuite |
 | --- | --- | --- |
 | How we read changes | SOQL text | [SuiteQL text](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/section_157909186990.html) |
-| Deleted contacts | same list, with a flag | [a separate list](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/article_0701101315.html), so it has its own bookmark |
+| Deleted contacts | same list, with a flag | [a separate list](https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/article_0701101315.html), so it has its own `last_read` |
 | One write call | up to 200 contacts | one contact |
 | Limit | calls per day | calls running at the same time |
 | When we hit it | stop until the next day | wait a moment and try again |
