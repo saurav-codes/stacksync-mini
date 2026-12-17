@@ -1,0 +1,1147 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stacksync-mini: change it by hand</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: light-dark(#f4f4f4, #161616);
+    --panel: light-dark(#ffffff, #262626);
+    --head: light-dark(#e8e8e8, #333333);
+    --line: light-dark(#e0e0e0, #393939);
+    --line-strong: light-dark(#c6c6c6, #525252);
+    --text: light-dark(#161616, #f4f4f4);
+    --quiet: light-dark(#525252, #c6c6c6);
+    --faint: light-dark(#6f6f6f, #a8a8a8);
+    --blue: light-dark(#0f62fe, #4589ff);
+    --blue-soft: light-dark(#edf5ff, #001d6c);
+    --blue-lane: light-dark(#a6c8ff, #00398f);
+    --on-blue: light-dark(#ffffff, #161616);
+    --focus: light-dark(#0f62fe, #ffffff);
+    --green: light-dark(#198038, #42be65);
+    --green-soft: light-dark(#defbe6, #0e3a1d);
+    --amber: light-dark(#8e6a00, #f1c21b);
+    --amber-bar: #f1c21b;
+    --amber-soft: light-dark(#fcf4d6, #3d3100);
+    --red: light-dark(#da1e28, #ff8389);
+    --red-soft: light-dark(#fff1f1, #4d0b10);
+    --red-lane: light-dark(#ffb3b8, #750e13);
+    --rest: light-dark(#dcdcdc, #3d3d3d);
+    --flash: light-dark(#a6c8ff, #0043ce);
+    --sans: "IBM Plex Sans", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--page); color: var(--text); font: 14px/1.4 var(--sans); -webkit-text-size-adjust: 100%; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; touch-action: manipulation; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* ---------- top bar ---------- */
+  .top { background: #161616; color: #f4f4f4; border-bottom: 1px solid #393939; display: flex; align-items: center;
+         justify-content: space-between; gap: 16px; min-height: 48px; padding-left: 16px; }
+  .crumb { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .crumb .logo { flex: none; width: 22px; height: 22px; background: #0f62fe; color: #fff; display: grid; place-items: center;
+                 font: 600 12px/1 var(--mono); }
+  .crumb span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crumb .slash { color: #8d8d8d; }
+  .controls { display: flex; align-items: stretch; align-self: stretch; }
+  .switch { display: flex; align-items: center; gap: 10px; background: none; border: 0; color: #f4f4f4; padding: 0 16px; min-height: 48px; }
+  .switch .knob { position: relative; width: 48px; height: 24px; border-radius: 12px; background: #6f6f6f; flex: none; transition: background 150ms; }
+  .switch .knob::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+                         background: #fff; transition: transform 150ms ease-out; }
+  .switch[aria-checked="true"] .knob { background: #24a148; }
+  .switch[aria-checked="true"] .knob::after { transform: translateX(24px); }
+  .switch .state { min-width: 52px; text-align: left; }
+  .switch:focus-visible, .restart:focus-visible { outline-color: #fff; }
+  .restart { background: #0f62fe; color: #fff; border: 0; padding: 0 20px; min-height: 48px; }
+  @media (hover: hover) { .restart:hover { background: #0353e9; } .switch:hover { background: #262626; } }
+
+  main { max-width: 1480px; margin: 0 auto; padding: 12px 20px 32px; display: grid; gap: 12px; }
+  .server-error { background: var(--red-soft); color: var(--red); border-left: 3px solid var(--red); padding: 10px 14px; font-weight: 600; }
+
+  /* ---------- the worker and the path between the places ---------- */
+  .journey { background: var(--panel); border: 1px solid var(--line); }
+  .worker { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 7px 18px; border-bottom: 1px solid var(--line);
+            font-size: 13px; color: var(--quiet); }
+  .worker b { color: var(--text); font-weight: 600; }
+  .worker .pace { display: flex; align-items: center; gap: 10px; }
+  .clock { width: 120px; height: 6px; background: var(--rest); flex: none; overflow: hidden; }
+  .clock i { display: block; height: 100%; width: 0; background: var(--blue); }
+  .worker.paused .clock i { background: var(--line-strong); }
+  .worker .left { font-variant-numeric: tabular-nums; min-width: 9ch; color: var(--faint); }
+  .heartbeat { margin-left: auto; color: var(--faint); }
+  .heartbeat::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--rest);
+                       margin-right: 7px; vertical-align: 1px; }
+  .heartbeat.beat::before { background: var(--green); }
+
+  .path { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto; align-items: center; gap: 0 14px;
+          padding: 12px 18px 8px; }
+  .node { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 10px 6px 6px; border: 1px solid transparent;
+          transition: border-color 200ms, background 200ms; }
+  .node.busy { border-color: var(--blue); background: var(--blue-soft); }
+  .node b { display: block; font-size: 15px; font-weight: 600; }
+  .node small { display: block; color: var(--faint); font-size: 12px; }
+  .mark { flex: none; width: 32px; height: 32px; }
+  .mark.salesforce, .mark.postgres { display: block; }
+  .mark.salesforce { width: 44px; }
+  .mark.postgres { box-sizing: border-box; padding: 3px; background: #fff; border-radius: 6px; }
+  .mark.netsuite { background: center / contain no-repeat url("data:image/png;base64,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"); }
+  .track { display: grid; gap: 5px; min-width: 0; }
+  .lane { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; color: var(--faint); font-size: 11px; }
+  .lane .blocks { display: flex; gap: 3px; min-width: 0; }
+  .lane .block { flex: 1 1 0; min-width: 2px; height: 7px; background: var(--rest); }
+  .lane .end { width: 34px; }
+  .lane.right .end:last-child, .lane.left .end:first-child { text-align: center; }
+  .lane .arrow { display: inline-block; width: 0; height: 0; border-block: 5px solid transparent; }
+  .lane.right .arrow { border-left: 7px solid var(--rest); }
+  .lane.left .arrow { border-right: 7px solid var(--rest); }
+  .lane.lit { color: var(--blue); font-weight: 600; }
+  .lane.lit .block { background: var(--blue-lane); }
+  .lane.lit.right .arrow { border-left-color: var(--blue); }
+  .lane.lit.left .arrow { border-right-color: var(--blue); }
+  .lane.lit.moving .block { animation: travel 1000ms linear both; animation-delay: calc(var(--at) * 28ms); }
+  .lane.trouble { color: var(--red); }
+  .lane.trouble .block { background: var(--red-lane); }
+  .lane.trouble.right .arrow { border-left-color: var(--red); }
+  .lane.trouble.left .arrow { border-right-color: var(--red); }
+  .lane.trouble.moving .block { animation-name: travel-trouble; }
+  @keyframes travel { 0%, 100% { background: var(--blue-lane); } 12%, 30% { background: var(--blue); } }
+  @keyframes travel-trouble { 0%, 100% { background: var(--red-lane); } 12%, 30% { background: var(--red); } }
+  /* A light pulse on every check, so a viewer sees the worker is alive even when nothing changes. */
+  .path.checking .lane:not(.lit, .trouble) .block { animation: check 700ms ease-out; }
+  @keyframes check { 0% { background: var(--rest); } 30% { background: var(--blue-lane); } 100% { background: var(--rest); } }
+  .waiting { text-align: center; font-size: 12px; color: var(--faint); min-height: 18px; }
+  .waiting.some { color: var(--amber); font-weight: 600; }
+  .journey.paused .lane { opacity: 0.45; }
+
+  .now { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 10px 18px 12px;
+         border-top: 1px solid var(--line); min-height: 76px; }
+  .caption { font-size: 20px; line-height: 1.3; font-weight: 600; text-wrap: pretty; }
+  .caption.good { color: var(--green); }
+  .caption.wait { color: var(--amber); }
+  .caption.bad { color: var(--red); }
+  .detail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 22px; font-size: 13px; color: var(--faint); }
+  .detail code { font: 13px/1.4 var(--mono); color: var(--text); background: var(--head); padding: 1px 6px; overflow-wrap: anywhere; }
+  .detail .status { font: 600 12px/1.4 var(--mono); padding: 1px 6px; color: var(--on-blue); background: var(--green); }
+  .detail .status.bad { background: var(--red); }
+  .skip { grid-row: 1 / span 2; grid-column: 2; background: var(--panel); color: var(--blue); border: 1px solid var(--blue);
+          min-height: 40px; padding: 0 18px; }
+  @media (hover: hover) { .skip:hover { background: var(--blue-soft); } }
+  .paused-note { border-top: 1px solid var(--line); background: var(--amber-soft); color: var(--amber); padding: 8px 18px;
+                 font-weight: 600; border-left: 3px solid var(--amber-bar); }
+
+  /* ---------- hint and key ---------- */
+  .hint { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 20px; font-size: 13px; color: var(--quiet); }
+  .hint .how { display: flex; align-items: center; gap: 8px; }
+  .hint .how.saved { color: var(--blue); font-weight: 600; }
+  .key { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--faint); font-size: 12px; }
+  .key span { display: inline-flex; align-items: center; gap: 6px; }
+  .key i { width: 12px; height: 12px; border-left: 3px solid; }
+  .key .k-you { border-color: var(--blue); background: var(--blue-soft); outline: 1px solid var(--blue); outline-offset: -1px; }
+  .key .k-wait { border-color: var(--amber-bar); background: var(--amber-soft); }
+  .key .k-done { border-color: var(--green); background: var(--green-soft); }
+  .key .k-bad { border-color: var(--red); background: var(--red-soft); }
+  .pencil { display: inline-block; width: 14px; height: 14px; flex: none; background: currentColor;
+            -webkit-mask: var(--pencil) center / contain no-repeat; mask: var(--pencil) center / contain no-repeat;
+            --pencil: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M11.3 1.3a1 1 0 0 1 1.4 0l2 2a1 1 0 0 1 0 1.4L5.4 14H2v-3.4l9.3-9.3zM3.5 11.2V12.5h1.3l7.4-7.4-1.3-1.3-7.4 7.4z'/%3E%3C/svg%3E"); }
+
+  /* ---------- the three screens ---------- */
+  .places { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+  .window { background: var(--panel); border: 1px solid var(--line-strong); min-width: 0; box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
+  .window-bar { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; background: var(--head);
+                border-bottom: 1px solid var(--line); font-size: 12px; color: var(--faint); }
+  .window-bar i { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); flex: none; }
+  .window-bar span { margin-left: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+  .list-head small { display: block; font-size: 11px; color: var(--faint); }
+  .list-head h2 { font-size: 16px; font-weight: 600; line-height: 1.2; }
+  .list-head .count { margin-left: auto; font-size: 12px; color: var(--faint); white-space: nowrap; }
+  .window.salesforce .list-head { border-top: 3px solid #1a7fd4; }
+  .window.netsuite .list-head { background: #263f52; color: #fff; border-top: 3px solid #e5a823; }
+  .window.netsuite .list-head small, .window.netsuite .list-head .count { color: #c6d4df; }
+
+  /* The database screen looks like a database tool in both themes. */
+  .window.postgres { --panel: #1e1e1e; --head: #2b2b2b; --line: #333333; --line-strong: #474747; --text: #e8e8e8; --quiet: #c6c6c6;
+                     --faint: #a8a8a8; --blue: #78a9ff; --blue-soft: #0f2a5c; --on-blue: #161616; --focus: #ffffff; --green: #42be65;
+                     --green-soft: #0e3a1d; --amber: #f1c21b; --amber-soft: #3d3100; --red: #ff8389; --red-soft: #4d0b10;
+                     --flash: #0043ce; color: var(--text); color-scheme: dark; }
+  .window.postgres .list-head h2, .window.postgres th { font-family: var(--mono); }
+  .window.postgres .value { font-family: var(--mono); font-size: 12.5px; }
+
+  table.contacts { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .contacts th { background: var(--head); color: var(--quiet); text-align: left; font-size: 12px; font-weight: 600; padding: 7px 8px;
+                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-block: 1px solid var(--line); }
+  .contacts td { border-bottom: 1px solid var(--line); padding: 0; position: relative; vertical-align: top; }
+  .contacts tr:last-child td { border-bottom: 0; }
+  .contacts col.id { width: 56px; }
+  .contacts col.first_name { width: 20%; }
+  .contacts col.last_name { width: 20%; }
+  .contacts col.phone { width: 84px; }
+  .contacts td.id { color: var(--faint); font: 11px/1.3 var(--mono); padding: 11px 2px 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cell .value { position: relative; display: flex; align-items: center; gap: 4px; width: 100%; min-height: 36px; padding: 8px 6px 8px 5px; border: 0;
+                 border-left: 3px solid transparent; background: transparent; text-align: left; color: var(--text); }
+  .cell .value .text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cell .value .empty { color: var(--faint); font-style: italic; }
+  .cell .value .label { display: none; }
+  .cell .value .pencil { position: absolute; right: 4px; bottom: 4px; width: 11px; height: 11px; opacity: 0; color: var(--blue); }
+  @media (hover: hover) {
+    .cell .value:hover { background: var(--blue-soft); }
+    .cell .value:hover .pencil { opacity: 1; }
+  }
+  .cell .value:focus-visible .pencil { opacity: 1; }
+  .cell.differs .value { border-left-color: var(--amber-bar); background: var(--amber-soft); }
+  .cell.arrived .value { border-left-color: var(--green); background: var(--green-soft); }
+  .cell.yours .value { outline: 2px solid var(--blue); outline-offset: -2px; }
+  .cell.yours .value::after { content: "your change"; position: absolute; top: 0; right: 0; background: var(--blue); color: var(--on-blue);
+                              font: 600 10px/1 var(--sans); padding: 2px 4px; pointer-events: none; }
+  .cell.refused-by-app .value { border-left-color: var(--red); background: var(--red-soft); }
+  .cell.refused .value { border-left-color: var(--red); background: var(--red-soft); }
+  .cell.flash .value { animation: flash 1400ms ease-out; }
+  @keyframes flash { 0%, 25% { background: var(--flash); } }
+  .refusal { padding: 4px 8px 8px 11px; color: var(--red); font-size: 12px; background: var(--red-soft); overflow-wrap: anywhere; }
+  .refusal button { display: block; max-width: 100%; margin-top: 4px; background: none; border: 1px solid var(--red); color: var(--red);
+                    padding: 2px 10px; min-height: 30px; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .editor { position: absolute; z-index: 3; top: 0; left: 0; min-width: max(100%, 250px); display: flex; background: var(--panel);
+            box-shadow: 0 4px 14px rgb(0 0 0 / 0.25); outline: 2px solid var(--blue); }
+  td.phone .editor, td.email .editor { left: auto; right: 0; }
+  .editor input { flex: 1 1 auto; min-width: 0; height: 40px; padding: 0 8px; border: 0; background: var(--panel); color: var(--text); font-size: 14px; }
+  .editor input:focus-visible { outline: none; }
+  .editor button { flex: none; border: 0; padding: 0 12px; font-size: 13px; font-weight: 600; }
+  .editor .save { background: var(--blue); color: var(--on-blue); }
+  .editor .cancel { background: var(--head); color: var(--text); }
+
+  /* ---------- after the screens ---------- */
+  .footnote { color: var(--faint); font-size: 12px; max-width: 120ch; text-wrap: pretty; }
+  .below { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 12px; align-items: start; margin-top: 8px; }
+  .box { background: var(--panel); border: 1px solid var(--line); min-width: 0; }
+  .box h2 { font-size: 16px; font-weight: 600; padding: 12px 14px 6px; }
+  .box h2 small { font-size: 12px; font-weight: 400; color: var(--faint); margin-left: 6px; }
+  .box .scroll { overflow: auto; }
+  .box.activity .scroll { max-height: 340px; }
+  table.flat { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .flat th { background: var(--head); color: var(--quiet); text-align: left; font-weight: 600; font-size: 12px; padding: 7px 14px; white-space: nowrap; }
+  .flat td { padding: 7px 14px; border-bottom: 1px solid var(--line); overflow-wrap: break-word; vertical-align: top; }
+  #conflicts td:nth-child(2), #conflicts td:nth-child(3), #issues td:first-child { white-space: nowrap; }
+  #conflicts td:nth-child(4), #conflicts td:nth-child(5) { overflow-wrap: anywhere; }
+  .flat td.number { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .flat td.number.some { color: var(--amber); }
+  .flat td.number.bad { color: var(--red); }
+  .flat .mono { font-family: var(--mono); font-size: 12px; }
+  .flat tr.calm td { color: var(--faint); padding-block: 14px; }
+  .flat tr.quiet td { color: var(--faint); font-style: italic; }
+  .flat tr.trouble td { color: var(--red); }
+  .flat tr.edit td { font-weight: 600; color: var(--blue); }
+  .flat tr.begin td { color: var(--faint); }
+  .flat tr.newrun td { border-top: 2px solid var(--line-strong); }
+  .flat .ok { color: var(--green); font-weight: 600; }
+  .flat .no { color: var(--red); font-weight: 600; }
+  .side { display: grid; gap: 12px; }
+
+  /* ---------- a laptop that is not wide ---------- */
+  @media (max-width: 1180px) {
+    .contacts col.id, .contacts td.id, .contacts th.id { display: none; }
+    .below { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  /* ---------- phone ---------- */
+  @media (max-width: 760px) {
+    body { font-size: 15px; }
+    .top { flex-wrap: wrap; padding: 0; gap: 0; }
+    .crumb { padding: 10px 14px 4px; width: 100%; }
+    .controls { width: 100%; justify-content: space-between; }
+    .switch { min-height: 44px; padding: 0 14px; }
+    .restart { min-height: 44px; }
+    main { padding: 0 0 24px; gap: 10px; }
+    .journey { position: sticky; top: 0; z-index: 5; border-inline: 0; box-shadow: 0 2px 6px rgb(0 0 0 / 0.12); }
+    .worker { padding: 5px 12px; font-size: 12px; gap: 2px 10px; }
+    .clock { width: 64px; }
+    .heartbeat { margin-left: 0; width: 100%; }
+    .path { gap: 0 6px; padding: 6px 10px 2px; }
+    .node { flex-direction: column; gap: 2px; padding: 3px; text-align: center; }
+    .node b { font-size: 11px; }
+    .node small { display: none; }
+    .mark { width: 28px; height: 28px; }
+    .mark.salesforce { width: 40px; }
+    .lane { gap: 3px; font-size: 10px; }
+    .lane .end { width: auto; }
+    .lane .label { display: none; }
+    .lane .block:nth-child(n + 11) { display: none; }
+    .waiting { font-size: 11px; min-height: 16px; }
+    .now { padding: 6px 12px 8px; min-height: 60px; gap: 2px 10px; }
+    .caption { font-size: 15px; }
+    .detail { font-size: 12px; min-height: 18px; }
+    .detail code { font-size: 11px; }
+    .skip { min-height: 44px; padding: 0 12px; }
+    .paused-note { padding: 6px 12px; font-size: 13px; }
+    .hint, .footnote { padding: 0 12px; }
+    .key { width: 100%; }
+    .places { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 10px; }
+    table.contacts, .contacts tbody { display: block; }
+    .contacts colgroup { display: none; }
+    .contacts thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .contacts tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-bottom: 1px solid var(--line-strong); }
+    .contacts tr[hidden] { display: none; }
+    .contacts tr:last-child { border-bottom: 0; }
+    .contacts td, .contacts tr:last-child td { border-bottom: 0; }
+    .contacts td.email { grid-column: 1 / -1; }
+    .contacts td.phone { order: 4; }
+    .contacts td.id { display: block; order: 5; align-self: center; padding: 0 10px; text-align: right; }
+    .contacts td.id::before { content: "id "; }
+    .cell .value { min-height: 44px; flex-wrap: wrap; align-content: center; padding: 4px 10px; font-size: 15px; }
+    .cell .value .label { display: block; width: calc(100% - 20px); font-size: 11px; color: var(--faint); line-height: 1.2; }
+    .cell .value .pencil { opacity: 0.55; }
+    .contacts td.editing { grid-column: 1 / -1; }
+    .editor { position: relative; min-width: 0; width: 100%; }
+    td.phone .editor, td.email .editor { right: auto; }
+    .editor input { font-size: 16px; height: 44px; }
+    .editor button { min-width: 44px; }
+    .refusal button { min-height: 44px; }
+    .cell { scroll-margin-top: var(--stuck, 190px); scroll-margin-bottom: 20px; }
+    .below { padding: 0 10px; }
+    .flat th, .flat td { padding-inline: 10px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lane.lit.moving .block, .path.checking .lane .block, .cell.flash .value { animation: none !important; }
+    .path.checking .lane:not(.lit, .trouble) .block { background: var(--blue-lane); }
+    .switch .knob, .switch .knob::after, .node { transition: none; }
+  }
+</style>
+
+<!-- Logos: Salesforce and PostgreSQL are from gilbarbara/logos (CC0). NetSuite is its own favicon from system.netsuite.com. -->
+<svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
+  <symbol id="logo-salesforce" viewBox="0 0 256 180">
+    <path d="M106.55,159.61 C114.80,168.20 126.28,173.53 138.98,173.53 C155.86,173.53 170.59,164.12 178.43,150.14 C185.25,153.19 192.79,154.88 200.73,154.88 C231.18,154.88 255.87,129.98 255.87,99.27 C255.87,68.55 231.18,43.65 200.73,43.65 C197.02,43.65 193.38,44.02 189.87,44.73 C182.97,32.41 169.80,24.08 154.70,24.08 C148.37,24.08 142.39,25.54 137.06,28.14 C130.06,11.67 113.75,0.12 94.73,0.12 C74.93,0.12 58.06,12.65 51.58,30.22 C48.75,29.62 45.82,29.31 42.81,29.31 C19.23,29.31 0.12,48.62 0.12,72.44 C0.12,88.40 8.71,102.34 21.47,109.80 C18.84,115.84 17.38,122.51 17.38,129.53 C17.38,156.92 39.62,179.13 67.05,179.13 C83.16,179.13 97.47,171.47 106.55,159.61" fill="#00A1E0" transform="translate(127.99, 89.63) scale(1, -1) translate(-127.99, -89.63) "/>
+    <path d="M37.17,75.33 C37.00,74.91 37.22,74.82 37.27,74.75 C37.76,74.40 38.24,74.15 38.74,73.87 C41.34,72.48 43.81,72.08 46.38,72.08 C51.63,72.08 54.89,74.87 54.89,79.36 L54.89,79.45 C54.89,83.60 51.21,85.11 47.76,86.20 L47.31,86.34 C44.71,87.19 42.47,87.92 42.47,89.63 L42.47,89.72 C42.47,91.18 43.78,92.26 45.81,92.26 C48.07,92.26 50.75,91.51 52.48,90.56 C52.48,90.56 52.98,90.23 53.17,90.72 C53.27,90.98 54.15,93.34 54.24,93.59 C54.33,93.87 54.16,94.07 53.98,94.18 C52.01,95.38 49.29,96.20 46.47,96.20 L45.94,96.20 C41.14,96.20 37.79,93.30 37.79,89.14 L37.79,89.05 C37.79,84.67 41.49,83.25 44.95,82.26 L45.51,82.09 C48.03,81.31 50.21,80.64 50.21,78.87 L50.21,78.78 C50.21,77.15 48.79,75.95 46.51,75.95 C45.63,75.95 42.80,75.96 39.76,77.89 C39.39,78.11 39.17,78.26 38.89,78.43 C38.74,78.53 38.36,78.69 38.20,78.20 L37.17,75.33 L37.17,75.33 Z" fill="#FFFFFF" transform="translate(46.00, 84.14) scale(1, -1) translate(-46.00, -84.14) "/>
+    <path d="M113.96,75.33 C113.80,74.91 114.02,74.82 114.07,74.75 C114.55,74.40 115.04,74.15 115.53,73.87 C118.14,72.48 120.61,72.08 123.18,72.08 C128.43,72.08 131.68,74.87 131.68,79.36 L131.68,79.45 C131.68,83.60 128.01,85.11 124.56,86.20 L124.11,86.34 C121.51,87.19 119.27,87.92 119.27,89.63 L119.27,89.72 C119.27,91.18 120.58,92.26 122.61,92.26 C124.87,92.26 127.55,91.51 129.28,90.56 C129.28,90.56 129.78,90.23 129.97,90.72 C130.07,90.98 130.95,93.34 131.04,93.59 C131.13,93.87 130.96,94.07 130.78,94.18 C128.81,95.38 126.09,96.20 123.27,96.20 L122.74,96.20 C117.94,96.20 114.59,93.30 114.59,89.14 L114.59,89.05 C114.59,84.67 118.29,83.25 121.75,82.26 L122.31,82.09 C124.83,81.31 127.01,80.64 127.01,78.87 L127.01,78.78 C127.01,77.15 125.59,75.95 123.31,75.95 C122.43,75.95 119.60,75.96 116.56,77.89 C116.19,78.11 115.97,78.25 115.69,78.43 C115.60,78.50 115.15,78.67 115.00,78.20 L113.96,75.33 L113.96,75.33 Z" fill="#FFFFFF" transform="translate(122.80, 84.14) scale(1, -1) translate(-122.80, -84.14) "/>
+    <path d="M166.39,84.11 C166.39,81.57 165.92,79.57 164.99,78.16 C164.07,76.76 162.67,76.08 160.73,76.08 C158.78,76.08 157.39,76.75 156.48,78.16 C155.56,79.57 155.10,81.57 155.10,84.11 C155.10,86.64 155.56,88.64 156.48,90.04 C157.39,91.42 158.78,92.10 160.73,92.10 C162.67,92.10 164.07,91.42 164.99,90.04 C165.92,88.64 166.39,86.64 166.39,84.11 M170.77,88.82 C170.34,90.27 169.67,91.55 168.78,92.62 C167.89,93.69 166.76,94.55 165.42,95.18 C164.08,95.80 162.50,96.12 160.73,96.12 C158.95,96.12 157.37,95.80 156.03,95.18 C154.69,94.55 153.56,93.69 152.66,92.62 C151.77,91.55 151.10,90.27 150.67,88.82 C150.24,87.37 150.03,85.79 150.03,84.11 C150.03,82.43 150.24,80.84 150.67,79.40 C151.10,77.95 151.77,76.67 152.67,75.60 C153.56,74.53 154.69,73.67 156.03,73.06 C157.37,72.45 158.95,72.14 160.73,72.14 C162.50,72.14 164.08,72.45 165.42,73.06 C166.75,73.67 167.89,74.53 168.78,75.60 C169.67,76.67 170.34,77.95 170.77,79.40 C171.20,80.85 171.42,82.43 171.42,84.11 C171.42,85.78 171.20,87.37 170.77,88.82" fill="#FFFFFF" transform="translate(160.72, 84.13) scale(1, -1) translate(-160.72, -84.13) "/>
+    <path d="M206.73,76.72 C206.59,77.15 206.18,76.99 206.18,76.99 C205.54,76.74 204.86,76.52 204.14,76.40 C203.41,76.29 202.60,76.23 201.74,76.23 C199.62,76.23 197.93,76.86 196.73,78.11 C195.52,79.35 194.84,81.37 194.85,84.09 C194.86,86.57 195.45,88.44 196.53,89.86 C197.60,91.27 199.22,92.00 201.39,92.00 C203.20,92.00 204.57,91.79 206.01,91.34 C206.01,91.34 206.36,91.19 206.52,91.64 C206.91,92.70 207.19,93.46 207.60,94.63 C207.72,94.96 207.43,95.11 207.33,95.15 C206.76,95.37 205.42,95.73 204.41,95.88 C203.46,96.03 202.35,96.10 201.12,96.10 C199.28,96.10 197.64,95.79 196.24,95.17 C194.84,94.54 193.65,93.68 192.71,92.61 C191.77,91.54 191.06,90.26 190.58,88.81 C190.11,87.36 189.87,85.77 189.87,84.09 C189.87,80.46 190.85,77.53 192.78,75.38 C194.72,73.22 197.63,72.12 201.43,72.12 C203.67,72.12 205.97,72.58 207.63,73.23 C207.63,73.23 207.95,73.38 207.81,73.75 L206.73,76.72 L206.73,76.72 Z" fill="#FFFFFF" transform="translate(198.86, 84.11) scale(1, -1) translate(-198.86, -84.11) "/>
+    <path d="M214.39,86.55 C214.60,87.96 214.99,89.13 215.59,90.04 C216.50,91.43 217.88,92.19 219.83,92.19 C221.78,92.19 223.06,91.43 223.98,90.04 C224.59,89.13 224.86,87.91 224.97,86.55 L214.39,86.55 L214.39,86.55 Z M229.14,89.65 C228.77,91.05 227.84,92.47 227.24,93.12 C226.29,94.14 225.35,94.86 224.43,95.26 C223.22,95.78 221.77,96.12 220.18,96.12 C218.33,96.12 216.65,95.81 215.29,95.17 C213.92,94.53 212.77,93.65 211.87,92.57 C210.97,91.48 210.30,90.19 209.87,88.72 C209.43,87.26 209.21,85.67 209.21,83.99 C209.21,82.28 209.44,80.69 209.89,79.25 C210.34,77.81 211.06,76.54 212.04,75.49 C213.01,74.43 214.26,73.60 215.76,73.02 C217.25,72.44 219.06,72.14 221.14,72.15 C225.43,72.16 227.68,73.11 228.61,73.63 C228.77,73.72 228.93,73.88 228.73,74.34 L227.76,77.05 C227.62,77.46 227.21,77.31 227.21,77.31 C226.15,76.91 224.64,76.21 221.12,76.22 C218.82,76.22 217.12,76.90 216.05,77.96 C214.96,79.04 214.42,80.64 214.32,82.89 L229.15,82.87 C229.15,82.87 229.54,82.88 229.58,83.26 C229.59,83.42 230.09,86.31 229.14,89.65 L229.14,89.65 Z" fill="#FFFFFF" transform="translate(219.47, 84.13) scale(1, -1) translate(-219.47, -84.13) "/>
+    <path d="M95.68,86.55 C95.89,87.96 96.28,89.13 96.88,90.04 C97.78,91.43 99.17,92.19 101.11,92.19 C103.06,92.19 104.34,91.43 105.27,90.04 C105.88,89.13 106.14,87.91 106.25,86.55 L95.68,86.55 L95.68,86.55 Z M110.42,89.65 C110.05,91.05 109.13,92.47 108.52,93.12 C107.57,94.14 106.64,94.86 105.71,95.26 C104.50,95.78 103.05,96.12 101.46,96.12 C99.62,96.12 97.93,95.81 96.57,95.17 C95.20,94.53 94.06,93.65 93.16,92.57 C92.26,91.48 91.58,90.19 91.15,88.72 C90.72,87.26 90.50,85.67 90.50,83.99 C90.50,82.28 90.72,80.69 91.17,79.25 C91.62,77.81 92.34,76.54 93.32,75.49 C94.29,74.43 95.55,73.60 97.05,73.02 C98.54,72.44 100.35,72.14 102.43,72.15 C106.71,72.16 108.96,73.11 109.89,73.63 C110.06,73.72 110.21,73.88 110.02,74.34 L109.05,77.05 C108.90,77.46 108.49,77.31 108.49,77.31 C107.43,76.91 105.93,76.21 102.40,76.22 C100.11,76.22 98.40,76.90 97.34,77.96 C96.24,79.04 95.70,80.64 95.61,82.89 L110.43,82.87 C110.43,82.87 110.82,82.88 110.86,83.26 C110.88,83.42 111.37,86.31 110.42,89.65 L110.42,89.65 Z" fill="#FFFFFF" transform="translate(100.75, 84.13) scale(1, -1) translate(-100.75, -84.13) "/>
+    <path d="M63.64,76.81 C63.06,77.28 62.98,77.39 62.78,77.69 C62.49,78.15 62.34,78.80 62.34,79.62 C62.34,80.92 62.77,81.86 63.66,82.49 C63.65,82.49 64.94,83.60 67.96,83.56 C70.09,83.53 71.98,83.22 71.98,83.22 L71.98,76.48 L71.99,76.48 C71.99,76.48 70.10,76.07 67.98,75.95 C64.97,75.76 63.63,76.82 63.64,76.81 M69.53,87.23 C68.93,87.27 68.15,87.30 67.22,87.30 C65.95,87.30 64.72,87.14 63.57,86.83 C62.41,86.52 61.37,86.03 60.47,85.39 C59.57,84.75 58.85,83.93 58.33,82.95 C57.80,81.97 57.53,80.82 57.53,79.53 C57.53,78.22 57.76,77.08 58.21,76.15 C58.66,75.21 59.32,74.43 60.15,73.83 C60.97,73.23 61.99,72.79 63.17,72.52 C64.33,72.26 65.65,72.12 67.09,72.12 C68.61,72.12 70.13,72.25 71.59,72.50 C73.05,72.74 74.83,73.11 75.33,73.22 C75.82,73.33 76.37,73.48 76.37,73.48 C76.73,73.58 76.70,73.97 76.70,73.97 L76.70,87.52 C76.70,90.50 75.90,92.70 74.34,94.07 C72.78,95.43 70.49,96.12 67.53,96.12 C66.42,96.12 64.63,95.97 63.56,95.75 C63.56,95.75 60.32,95.12 58.99,94.08 C58.99,94.08 58.70,93.90 58.86,93.49 L59.91,90.67 C60.04,90.31 60.39,90.43 60.39,90.43 C60.39,90.43 60.50,90.48 60.63,90.55 C63.49,92.10 67.09,92.06 67.09,92.06 C68.70,92.06 69.93,91.74 70.76,91.10 C71.57,90.48 71.98,89.54 71.98,87.57 L71.98,86.94 C70.70,87.12 69.53,87.23 69.53,87.23" fill="#FFFFFF" transform="translate(67.12, 84.12) scale(1, -1) translate(-67.12, -84.12) "/>
+    <path d="M189.09,94.65 C189.21,94.99 188.97,95.15 188.87,95.19 C188.62,95.28 187.36,95.55 186.39,95.61 C184.53,95.73 183.49,95.41 182.57,95.00 C181.65,94.58 180.63,93.91 180.06,93.15 L180.06,94.95 C180.06,95.20 179.88,95.40 179.63,95.40 L175.83,95.40 C175.59,95.40 175.41,95.20 175.41,94.95 L175.41,72.84 C175.41,72.60 175.61,72.39 175.86,72.39 L179.75,72.39 C180.00,72.39 180.20,72.60 180.20,72.84 L180.20,83.89 C180.20,85.37 180.37,86.85 180.69,87.78 C181.01,88.70 181.45,89.43 181.99,89.96 C182.53,90.49 183.15,90.85 183.82,91.06 C184.51,91.27 185.27,91.34 185.81,91.34 C186.59,91.34 187.44,91.14 187.44,91.14 C187.72,91.11 187.88,91.28 187.98,91.54 C188.23,92.22 188.96,94.25 189.09,94.65" fill="#FFFFFF" transform="translate(182.27, 84.01) scale(1, -1) translate(-182.27, -84.01) "/>
+    <path d="M152.54,105.76 C152.07,105.90 151.64,106.00 151.07,106.11 C150.51,106.21 149.83,106.26 149.06,106.26 C146.38,106.26 144.27,105.50 142.78,104.01 C141.31,102.52 140.31,100.26 139.80,97.28 L139.62,96.28 L136.25,96.28 C136.25,96.28 135.85,96.30 135.76,95.85 L135.21,92.77 C135.17,92.47 135.30,92.29 135.69,92.29 L138.96,92.29 L135.64,73.74 C135.38,72.24 135.08,71.02 134.75,70.08 C134.43,69.17 134.11,68.48 133.72,67.97 C133.34,67.49 132.98,67.14 132.36,66.93 C131.85,66.76 131.26,66.68 130.62,66.68 C130.26,66.68 129.78,66.74 129.43,66.81 C129.08,66.88 128.90,66.95 128.63,67.07 C128.63,67.07 128.25,67.21 128.09,66.83 C127.97,66.51 127.10,64.11 126.99,63.82 C126.89,63.52 127.04,63.29 127.22,63.22 C127.66,63.07 127.98,62.97 128.58,62.83 C129.40,62.63 130.10,62.62 130.75,62.62 C132.11,62.62 133.36,62.82 134.39,63.19 C135.42,63.56 136.33,64.21 137.13,65.10 C137.99,66.05 138.53,67.05 139.05,68.42 C139.57,69.76 140.01,71.44 140.36,73.39 L143.70,92.29 L148.58,92.29 C148.58,92.29 148.99,92.27 149.07,92.72 L149.63,95.80 C149.66,96.10 149.54,96.28 149.14,96.28 L144.40,96.28 C144.43,96.39 144.64,98.06 145.19,99.63 C145.42,100.29 145.86,100.83 146.23,101.21 C146.59,101.57 147.01,101.83 147.47,101.98 C147.94,102.13 148.47,102.20 149.06,102.20 C149.50,102.20 149.94,102.15 150.28,102.08 C150.74,101.99 150.91,101.93 151.03,101.90 C151.52,101.75 151.58,101.89 151.68,102.13 L152.81,105.24 C152.93,105.57 152.64,105.72 152.54,105.76" fill="#FFFFFF" transform="translate(139.90, 84.44) scale(1, -1) translate(-139.90, -84.44) "/>
+    <path d="M86.32,63.55 C86.32,63.30 86.14,63.10 85.89,63.10 L81.96,63.10 C81.71,63.10 81.54,63.30 81.54,63.55 L81.54,95.18 C81.54,95.43 81.71,95.63 81.96,95.63 L85.89,95.63 C86.14,95.63 86.32,95.43 86.32,95.18 L86.32,63.55 L86.32,63.55 Z" fill="#FFFFFF" transform="translate(83.93, 79.37) scale(1, -1) translate(-83.93, -79.37) "/>
+  </symbol>
+  <symbol id="logo-postgres" viewBox="0 0 256 264">
+    <path d="M255.00,158.08 C253.47,153.43 249.45,150.19 244.25,149.42 C241.79,149.05 238.99,149.21 235.66,149.89 C229.87,151.09 225.58,151.54 222.44,151.63 C234.28,131.65 243.90,108.85 249.44,87.40 C258.40,52.71 253.61,36.91 248.02,29.76 C233.21,10.84 211.61,0.68 185.55,0.37 C171.64,0.20 159.44,2.94 153.07,4.92 C147.14,3.87 140.77,3.29 134.08,3.18 C121.55,2.98 110.47,5.71 101.00,11.33 C95.76,9.56 87.35,7.06 77.64,5.46 C54.80,1.71 36.39,4.64 22.92,14.15 C6.62,25.67 -0.93,45.68 0.46,73.63 C0.90,82.50 5.86,109.50 13.68,135.11 C18.17,149.83 22.96,162.05 27.92,171.44 C34.94,184.75 42.46,192.60 50.90,195.41 C55.64,196.99 64.23,198.09 73.27,190.56 C74.42,191.95 75.95,193.33 77.98,194.61 C80.55,196.23 83.70,197.56 86.85,198.35 C98.19,201.18 108.82,200.47 117.88,196.50 C117.93,198.11 117.98,199.65 118.01,200.98 C118.07,203.14 118.13,205.25 118.21,207.23 C118.75,220.61 119.66,231.01 122.35,238.28 C122.50,238.68 122.70,239.29 122.91,239.94 C124.26,244.06 126.51,250.95 132.23,256.35 C138.15,261.94 145.32,263.66 151.88,263.66 C155.18,263.66 158.32,263.23 161.07,262.64 C170.89,260.53 182.05,257.32 190.11,245.84 C197.74,234.98 201.45,218.62 202.12,192.85 C202.21,192.12 202.29,191.42 202.36,190.76 C202.42,190.31 202.47,189.85 202.52,189.40 L204.32,189.56 L204.78,189.59 C214.79,190.04 227.02,187.92 234.53,184.43 C240.46,181.68 259.48,171.64 255.00,158.08" fill="#000000"/>
+    <path d="M237.90,160.72 C208.16,166.85 206.12,156.78 206.12,156.78 C237.52,110.19 250.64,51.05 239.32,36.57 C208.41,-2.90 154.92,15.76 154.02,16.25 L153.74,16.30 C147.86,15.08 141.29,14.35 133.90,14.23 C120.44,14.01 110.23,17.76 102.49,23.63 C102.49,23.63 7.06,-15.67 11.49,73.08 C12.44,91.96 38.56,215.95 69.71,178.50 C81.10,164.80 92.10,153.22 92.10,153.22 C97.57,156.85 104.11,158.71 110.97,158.04 L111.50,157.59 C111.33,159.29 111.41,160.95 111.71,162.92 C103.69,171.89 106.04,173.46 90.00,176.77 C73.77,180.11 83.30,186.07 89.53,187.62 C97.08,189.51 114.54,192.19 126.34,175.67 L125.87,177.55 C129.02,180.07 131.23,193.94 130.86,206.50 C130.49,219.07 130.24,227.70 132.72,234.44 C135.19,241.18 137.66,256.35 158.75,251.83 C176.38,248.05 185.51,238.26 186.78,221.94 C187.68,210.33 189.72,212.05 189.85,201.67 L191.49,196.76 C193.38,181.02 191.79,175.95 202.65,178.31 L205.29,178.54 C213.28,178.91 223.74,177.26 229.87,174.40 C243.09,168.27 250.93,158.03 237.90,160.72 L237.90,160.72" fill="#336791"/>
+    <path d="M108.07,81.52 C105.39,81.15 102.96,81.49 101.74,82.42 C101.05,82.94 100.83,83.55 100.77,83.97 C100.62,85.07 101.39,86.29 101.87,86.93 C103.22,88.71 105.18,89.93 107.13,90.21 C107.41,90.24 107.69,90.26 107.97,90.26 C111.22,90.26 114.17,87.74 114.43,85.87 C114.75,83.53 111.36,81.98 108.07,81.52" fill="#FFFFFF"/>
+    <path d="M196.86,81.59 L196.85,81.59 C196.60,79.76 193.34,79.24 190.25,79.67 C187.16,80.10 184.17,81.49 184.42,83.33 C184.62,84.76 187.19,87.19 190.24,87.19 C190.50,87.19 190.76,87.18 191.02,87.14 C193.06,86.86 194.55,85.56 195.26,84.82 C196.34,83.68 196.97,82.42 196.86,81.59" fill="#FFFFFF"/>
+    <path d="M247.80,160.02 C246.66,156.59 243.01,155.49 236.95,156.74 C218.94,160.46 212.50,157.88 210.38,156.32 C224.37,135.00 235.89,109.23 242.10,85.19 C245.04,73.80 246.67,63.22 246.80,54.60 C246.94,45.13 245.33,38.18 242.01,33.93 C228.61,16.81 208.94,7.62 185.13,7.37 C168.76,7.18 154.93,11.37 152.25,12.55 C146.60,11.15 140.45,10.28 133.75,10.17 C121.46,9.98 110.84,12.92 102.04,18.91 C98.22,17.49 88.35,14.10 76.28,12.16 C55.40,8.80 38.82,11.34 26.98,19.73 C12.86,29.74 6.34,47.62 7.60,72.89 C8.03,81.39 12.87,107.54 20.52,132.59 C30.58,165.55 41.51,184.21 53.02,188.05 C54.37,188.50 55.92,188.82 57.64,188.82 C61.83,188.82 66.98,186.92 72.34,180.49 C81.23,169.78 89.54,160.82 92.60,157.56 C97.12,159.99 102.09,161.34 107.17,161.48 C107.18,161.61 107.20,161.75 107.21,161.88 C106.19,163.09 105.35,164.15 104.64,165.05 C101.12,169.52 100.38,170.45 89.05,172.79 C85.82,173.45 77.26,175.22 77.13,181.22 C76.99,187.78 87.26,190.54 88.42,190.83 C92.50,191.85 96.42,192.35 100.17,192.35 C109.27,192.35 117.28,189.36 123.68,183.57 C123.49,206.96 124.46,230.00 127.27,237.02 C129.57,242.77 135.19,256.82 152.93,256.82 C155.54,256.82 158.40,256.51 161.56,255.84 C180.08,251.87 188.12,243.68 191.23,225.64 C192.90,215.99 195.75,192.96 197.10,180.61 C199.93,181.49 203.58,181.89 207.53,181.89 C215.76,181.89 225.26,180.15 231.22,177.38 C237.91,174.27 249.99,166.65 247.80,160.02 L247.80,160.02 Z M203.69,76.54 C203.63,80.19 203.13,83.50 202.60,86.95 C202.02,90.67 201.43,94.51 201.28,99.18 C201.13,103.72 201.70,108.44 202.25,113.00 C203.36,122.22 204.50,131.72 200.09,141.08 C199.41,139.87 198.75,138.54 198.14,137.07 C197.60,135.75 196.41,133.62 194.76,130.67 C188.37,119.19 173.38,92.32 181.05,81.35 C183.34,78.09 189.13,74.73 203.69,76.54 L203.69,76.54 Z M186.05,14.75 C207.38,15.22 224.26,23.21 236.20,38.47 C245.37,50.18 235.28,103.47 206.06,149.44 C205.78,149.08 205.48,148.70 205.18,148.33 C205.06,148.17 204.93,148.02 204.81,147.86 C212.36,135.40 210.88,123.06 209.57,112.12 C209.03,107.64 208.52,103.40 208.65,99.42 C208.78,95.20 209.34,91.58 209.88,88.08 C210.54,83.76 211.22,79.30 211.03,74.04 C211.17,73.49 211.23,72.83 211.15,72.06 C210.68,67.02 204.92,51.92 193.18,38.25 C186.76,30.78 177.39,22.41 164.60,16.77 C170.10,15.63 177.63,14.57 186.05,14.75 L186.05,14.75 Z M66.67,175.77 C60.77,182.87 56.69,181.51 55.35,181.06 C46.62,178.15 36.49,159.70 27.56,130.44 C19.84,105.12 15.32,79.66 14.96,72.52 C13.83,49.94 19.31,34.21 31.23,25.75 C50.63,11.99 82.54,20.23 95.36,24.41 C95.17,24.59 94.98,24.76 94.80,24.94 C73.76,46.19 74.26,82.48 74.31,84.70 C74.31,85.56 74.38,86.77 74.48,88.44 C74.84,94.54 75.52,105.90 73.72,118.77 C72.04,130.73 75.73,142.43 83.83,150.88 C84.67,151.75 85.54,152.57 86.44,153.35 C82.84,157.21 75.01,165.74 66.67,175.77 L66.67,175.77 Z M89.15,145.78 C82.62,138.97 79.66,129.50 81.02,119.79 C82.92,106.20 82.21,94.36 81.84,88.00 C81.78,87.11 81.74,86.33 81.71,85.71 C84.78,82.99 99.02,75.36 109.18,77.69 C113.81,78.75 116.64,81.90 117.81,87.33 C123.89,115.44 118.62,127.15 114.38,136.56 C113.51,138.50 112.68,140.33 111.98,142.23 L111.43,143.69 C110.05,147.40 108.76,150.85 107.97,154.12 C101.03,154.10 94.28,151.13 89.15,145.78 L89.15,145.78 Z M90.21,183.68 C88.19,183.17 86.37,182.29 85.30,181.57 C86.19,181.15 87.78,180.57 90.53,180.01 C103.87,177.26 105.93,175.32 110.43,169.61 C111.46,168.30 112.63,166.82 114.25,165.01 C114.25,165.01 114.25,165.01 114.25,165.01 C116.66,162.31 117.76,162.77 119.76,163.60 C121.39,164.27 122.96,166.30 123.60,168.53 C123.91,169.59 124.25,171.59 123.13,173.15 C113.74,186.31 100.05,186.14 90.21,183.68 L90.21,183.68 Z M160.01,248.63 C143.70,252.13 137.92,243.80 134.11,234.29 C131.65,228.14 130.45,200.44 131.30,169.84 C131.32,169.43 131.26,169.04 131.15,168.67 C131.05,167.96 130.90,167.23 130.69,166.51 C129.41,162.05 126.31,158.33 122.59,156.79 C121.11,156.17 118.39,155.05 115.12,155.88 C115.82,153.02 117.03,149.78 118.34,146.27 L118.89,144.79 C119.50,143.13 120.28,141.41 121.10,139.59 C125.53,129.74 131.60,116.25 125.02,85.77 C122.55,74.36 114.31,68.79 101.81,70.08 C94.32,70.86 87.47,73.88 84.05,75.61 C83.32,75.98 82.64,76.34 82.01,76.69 C82.97,65.19 86.57,43.70 100.06,30.10 C108.54,21.54 119.85,17.32 133.62,17.54 C160.76,17.99 178.17,31.92 187.99,43.52 C196.45,53.52 201.04,63.60 202.87,69.03 C189.11,67.63 179.76,70.35 175.01,77.13 C164.70,91.88 180.66,120.50 188.33,134.26 C189.73,136.78 190.95,138.96 191.33,139.88 C193.83,145.94 197.06,149.98 199.42,152.93 C200.15,153.83 200.85,154.71 201.38,155.48 C197.22,156.68 189.74,159.45 190.42,173.32 C189.87,180.28 185.96,212.87 183.97,224.38 C181.35,239.59 175.75,245.26 160.01,248.63 L160.01,248.63 Z M228.12,170.70 C223.86,172.67 216.73,174.16 209.95,174.47 C202.47,174.83 198.67,173.64 197.77,172.91 C197.35,164.26 200.57,163.36 203.97,162.40 C204.51,162.25 205.03,162.11 205.53,161.93 C205.85,162.18 206.19,162.44 206.57,162.69 C212.58,166.65 223.30,167.08 238.44,163.96 C238.50,163.95 238.55,163.93 238.61,163.92 C236.56,165.83 233.07,168.40 228.12,170.70 L228.12,170.70 Z" fill="#FFFFFF"/>
+  </symbol>
+</svg>
+
+<header class="top">
+  <div class="crumb"><span class="logo" aria-hidden="true">s</span><span>stacksync-mini</span><span class="slash">/</span><span>Salesforce NetSuite sync</span></div>
+  <div class="controls">
+    <button class="switch" id="switch" role="switch" aria-checked="true" aria-label="Sync"><span class="knob" aria-hidden="true"></span><span class="state" id="switch-state">Active</span></button>
+    <button class="restart" id="restart">Start again</button>
+  </div>
+</header>
+
+<main>
+  <p class="server-error" id="server-error" role="alert" hidden>The server did not answer. Look at the terminal for the reason.</p>
+
+  <section class="journey" id="journey" aria-label="How a change travels">
+    <div class="worker" id="worker">
+      <p class="pace"><b id="pace">Starting</b><span class="clock" aria-hidden="true"><i id="clock"></i></span><span class="left" id="left"></span></p>
+      <p class="heartbeat" id="heartbeat">Waiting for the first check.</p>
+    </div>
+    <div class="path" id="path">
+      <div class="node" data-node="salesforce"><svg class="mark salesforce" aria-hidden="true"><use href="#logo-salesforce"/></svg><div><b>Salesforce</b><small>an app</small></div></div>
+      <div class="track">
+        <div class="lane right" data-lane="salesforce-read"><span class="end label">pull</span><span class="blocks"></span><span class="end"><i class="arrow"></i></span></div>
+        <div class="lane left" data-lane="salesforce-write"><span class="end"><i class="arrow"></i></span><span class="blocks"></span><span class="end label">push</span></div>
+        <p class="waiting" data-waiting="salesforce"></p>
+      </div>
+      <div class="node" data-node="postgres"><svg class="mark postgres" aria-hidden="true"><use href="#logo-postgres"/></svg><div><b>Postgres</b><small>saved here first</small></div></div>
+      <div class="track">
+        <div class="lane right" data-lane="netsuite-write"><span class="end label">push</span><span class="blocks"></span><span class="end"><i class="arrow"></i></span></div>
+        <div class="lane left" data-lane="netsuite-read"><span class="end"><i class="arrow"></i></span><span class="blocks"></span><span class="end label">pull</span></div>
+        <p class="waiting" data-waiting="netsuite"></p>
+      </div>
+      <div class="node" data-node="netsuite"><span class="mark netsuite" aria-hidden="true"></span><div><b>NetSuite</b><small>an app</small></div></div>
+    </div>
+    <div class="now">
+      <p class="caption" id="caption" aria-live="polite">Change any value below by hand. Then keep your hands off and watch it travel.</p>
+      <p class="detail" id="detail"></p>
+      <button class="skip" id="skip" hidden>Skip</button>
+    </div>
+    <p class="paused-note" id="paused-note" hidden>The sync is paused. Changes wait here until you turn it on.</p>
+  </section>
+
+  <div class="hint">
+    <p class="how" id="how"><span class="pencil" aria-hidden="true"></span><span id="how-text">Click any value to change it, the way a person would in that app. Enter saves, Escape cancels.</span></p>
+    <p class="key"><span><i class="k-you"></i>Your change</span><span><i class="k-wait"></i>Changed, not everywhere yet</span><span><i class="k-done"></i>Arrived, the same everywhere</span><span><i class="k-bad"></i>Trouble</span></p>
+  </div>
+
+  <div class="places">
+    <section class="window salesforce" data-place="salesforce" aria-labelledby="title-salesforce">
+      <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>Salesforce: Contacts</span></div>
+      <header class="list-head"><svg class="mark salesforce" aria-hidden="true"><use href="#logo-salesforce"/></svg><div><small>Contacts</small><h2 id="title-salesforce">Salesforce</h2></div><span class="count"></span></header>
+      <table class="contacts"><caption class="hidden-label">Contacts in Salesforce</caption></table>
+    </section>
+    <section class="window postgres" data-place="postgres" aria-labelledby="title-postgres">
+      <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>Postgres: the contacts table</span></div>
+      <header class="list-head"><svg class="mark postgres" aria-hidden="true"><use href="#logo-postgres"/></svg><div><small>Postgres, the database</small><h2 id="title-postgres">contacts</h2></div><span class="count"></span></header>
+      <table class="contacts"><caption class="hidden-label">Contacts in Postgres</caption></table>
+    </section>
+    <section class="window netsuite" data-place="netsuite" aria-labelledby="title-netsuite">
+      <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>NetSuite: Contacts</span></div>
+      <header class="list-head"><span class="mark netsuite" aria-hidden="true"></span><div><small>Contacts</small><h2 id="title-netsuite">NetSuite</h2></div><span class="count"></span></header>
+      <table class="contacts"><caption class="hidden-label">Contacts in NetSuite</caption></table>
+    </section>
+  </div>
+
+  <p class="footnote">A worker runs the sync by itself: it checks every second while contacts change, and every 5 seconds when it is quiet. The page plays each check that found news back slowed down, so you can follow it. Postgres is real. Salesforce and NetSuite are fakes on this laptop, so there is no network delay. It has never run on a real Salesforce or NetSuite account. Salesforce, NetSuite and PostgreSQL logos belong to their owners.</p>
+
+  <div class="below">
+    <div class="side">
+      <section class="box">
+        <h2>Sync stats</h2>
+        <table class="flat">
+          <thead><tr><th scope="col"><span class="hidden-label">What</span></th><th scope="col">Salesforce</th><th scope="col">NetSuite</th></tr></thead>
+          <tbody id="stats"></tbody>
+        </table>
+      </section>
+      <section class="box">
+        <h2>Conflicts <small>both sides changed it, one value lost</small></h2>
+        <div class="scroll"><table class="flat">
+          <thead><tr><th scope="col">Contact</th><th scope="col">Field</th><th scope="col">Who won</th><th scope="col">Kept</th><th scope="col">Lost</th></tr></thead>
+          <tbody id="conflicts"></tbody>
+        </table></div>
+      </section>
+      <section class="box">
+        <h2>Issues <small>contacts an app refused</small></h2>
+        <div class="scroll"><table class="flat">
+          <thead><tr><th scope="col">App</th><th scope="col">Contact</th><th scope="col">Code</th><th scope="col">Message</th></tr></thead>
+          <tbody id="issues"></tbody>
+        </table></div>
+      </section>
+    </div>
+    <section class="box activity">
+      <h2>Activity <small>every step since this page opened</small></h2>
+      <div class="scroll" id="activity-scroll" tabindex="0" aria-label="Activity">
+        <table class="flat">
+          <thead><tr><th scope="col">What happened</th><th scope="col">Call</th><th scope="col">Answer</th></tr></thead>
+          <tbody id="activity"><tr class="calm"><td colspan="3">Nothing yet. Every check the worker makes will show up here.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+const PLACES = ["salesforce", "postgres", "netsuite"];
+const APPS = ["salesforce", "netsuite"];
+const NAMES = { salesforce: "Salesforce", postgres: "Postgres", netsuite: "NetSuite", database: "Postgres" };
+const FIELDS = ["first_name", "last_name", "email", "phone"];
+const FIELD_NAMES = { first_name: "First name", last_name: "Last name", email: "Email", phone: "Phone" };
+const ID_NAMES = { salesforce: "Id", postgres: "id", netsuite: "Internal id" };
+const BLOCKS_PER_LANE = 26;
+const ASK_EVERY_MS = 400;
+// How long each kind of step stays on screen, so a person can read it.
+const STEP_TIME = { start: 600, call: 1300, step: 1000, wait: 900 };
+const RESULT_TIME = 1800;   // how long one round's result stays up when another round is waiting
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+const caption = document.getElementById("caption");
+const detail = document.getElementById("detail");
+const skipButton = document.getElementById("skip");
+const switchButton = document.getElementById("switch");
+const howText = document.getElementById("how-text");
+const HOW = howText.textContent;
+const NOTHING_YET = document.querySelector("#activity .calm");
+
+let newest = null;            // the server's state right now
+let shown = null;             // the state on screen: where the playback is
+let after = 0;                // the last round number we have
+let workspace = 0;            // goes up on "Start again", so old answers are dropped
+let queue = [];               // rounds waiting to be shown, oldest first
+let playing = false;
+let skipping = false;
+let wake = () => {};
+let quietInARow = 0;
+let quietRow = null;          // the Activity row that counts quiet rounds in a row
+let changedThisRound = new Set();
+let yourChanges = new Set();  // cells a person changed, as the server recorded them
+let editsAhead = [];          // edits the playback has not caught up with: { round, place, row, field, value }
+let logLater = [];            // edits made while rounds play, logged where they belong: { round, step }
+let refusal = null;           // { place, row, field, typed, message } when a place said no
+let editing = null;           // { cell, box } while an editor is open
+let clock = { deadline: 0, every: 1, running: false };
+
+start();
+
+async function start() {
+  fillLanes();
+  skipButton.addEventListener("click", () => { skipping = true; wake(); });
+  switchButton.addEventListener("click", toggleSync);
+  document.getElementById("restart").addEventListener("click", startAgain);
+  try {
+    const state = await ask("GET", "/state");
+    after = state.worker.rounds;
+    newest = state;
+    quietInARow = state.worker.quiet_rounds;
+    if (quietInARow) document.getElementById("heartbeat").textContent = `Checked ${timesWord(quietInARow)} in a row with no news.`;
+    draw(state, new Set());
+    drawWorker(state);
+  } catch (error) {
+    showServerError(error);
+  }
+  askForRounds();
+  requestAnimationFrame(tickClock);
+}
+
+// ---------- talking to the server ----------
+
+async function ask(method, path, body) {
+  const options = { method, headers: body ? { "content-type": "application/json" } : {} };
+  if (body) options.body = JSON.stringify(body);
+  const answer = await fetch(path, options);
+  if (!answer.ok) throw new Error(`${answer.status} ${await answer.text()}`);
+  document.getElementById("server-error").hidden = true;
+  return answer.json();
+}
+
+function showServerError(error) {
+  const line = document.getElementById("server-error");
+  if (line.hidden) console.error(error);
+  line.hidden = false;
+}
+
+async function askForRounds() {
+  const asked = workspace;
+  try {
+    const answer = await ask("GET", `/rounds?after=${after}`);
+    if (asked === workspace) takeRounds(answer);
+  } catch (error) {
+    showServerError(error);
+  }
+  setTimeout(askForRounds, ASK_EVERY_MS);
+}
+
+function takeRounds(answer) {
+  newest = answer.state;
+  if (newest.worker.rounds < after) after = 0;   // the workspace started again
+  for (const round of answer.rounds) {
+    if (round.number <= after) continue;
+    after = round.number;
+    queue.push(round);
+  }
+  drawWorker(newest);
+  drawSwitch(newest);
+  if (!playing) playQueue();
+}
+
+async function saveEdit(cell, typed) {
+  const { place, field } = cell.dataset, row = Number(cell.dataset.row);
+  const value = typed === "" ? null : typed;
+  closeEditor(true);
+  if (value === valueOf(shown, place, row, field)) return;
+  try {
+    const answer = await ask("POST", "/edit", { place, row, field, value });
+    newest = answer.state;
+    if (answer.refused) {
+      refusal = { place, row, field, typed, message: answer.refused };
+      drawCell(cellAt(place, row, field), valueOf(shown, place, row, field), contactOf(shown, row), new Set());
+      say(`${NAMES[place]} said no, so nothing changed. Your text is kept next to the value, so you can fix it.`, "bad", !playing);
+      return;
+    }
+    refusal = null;
+    const step = answer.step, key = cellKey(step.place, step.row, step.field);
+    yourChanges.add(key);
+    editsAhead.push({ round: answer.state.worker.rounds + 1, place: step.place, row: step.row, field: step.field, value: valueOf(step.state, step.place, step.row, step.field) });
+    if (playing || queue.length) logLater.push({ round: answer.state.worker.rounds + 1, step });
+    else addToLog(step, true);
+    draw(playing || queue.length ? withEditsAhead(shown, 0) : step.state, new Set([key]));
+    const next = newest.running ? "The worker will find it on its next check." : "The sync is paused, so it waits there until you turn it on.";
+    say(`${step.text.replace(/\.$/, "")}. ${next}`, newest.running ? "" : "wait", !playing);
+  } catch (error) {
+    showServerError(error);
+  }
+}
+
+async function toggleSync() {
+  if (!newest) return;
+  try {
+    newest = await ask("POST", "/running", { running: !newest.running });
+    drawSwitch(newest);
+    drawWorker(newest);
+    if (!playing && !queue.length) draw(newest, new Set());
+    if (!playing) say(newest.running ? "The sync is on again. The worker checks at once." : "The sync is paused. Changes wait where they are made until you turn it on.", newest.running ? "" : "wait", true);
+  } catch (error) {
+    showServerError(error);
+  }
+}
+
+async function startAgain() {
+  closeEditor(false);
+  workspace += 1;
+  queue = [];
+  skipping = true;
+  wake();
+  try {
+    const state = await ask("POST", "/reset");
+    after = 0;
+    workspace += 1;
+    newest = state;
+    refusal = null; yourChanges = new Set(); changedThisRound = new Set(); editsAhead = []; logLater = [];
+    quietInARow = 0; quietRow = null;
+    document.getElementById("activity").replaceChildren(NOTHING_YET);
+    document.getElementById("heartbeat").textContent = "Waiting for the first check.";
+    for (const place of PLACES) tableOf(place).replaceChildren(tableOf(place).querySelector("caption"));
+    draw(state, new Set());
+    drawWorker(state);
+    say("A fresh start. The same six contacts are in all three places.", "", true);
+  } catch (error) {
+    showServerError(error);
+  }
+}
+
+// ---------- playing rounds back, slowed down ----------
+
+async function playQueue() {
+  playing = true;
+  const started = workspace;
+  while (queue.length && started === workspace) {
+    const round = queue.shift();
+    logEditsBefore(round.number);
+    if (!round.news) { noteQuietRound(round); continue; }
+    await playRound(round, started);
+    if (queue.some(next => next.news) && !skipping) await rest(RESULT_TIME);
+  }
+  logEditsBefore(Infinity);
+  playing = false;
+  skipping = false;
+  skipButton.hidden = true;
+  if (started === workspace && newest) draw(newest, new Set());
+}
+
+async function playRound(round, started) {
+  skipButton.hidden = false;
+  quietInARow = 0;
+  quietRow = null;
+  changedThisRound = new Set();
+  document.getElementById("heartbeat").textContent = `Check ${round.number} found news. It made ${countWord(round.calls, "call")}.`;
+  const before = shown;
+  let previous = shown;
+  for (const [index, step] of round.steps.entries()) {
+    if (started !== workspace) return;
+    const state = withEditsAhead(step.state, round.number);
+    const changed = cellsThatChanged(previous, state);
+    changed.forEach(key => changedThisRound.add(key));
+    showStep(step, index, round);
+    addToLog(step, index === 0);
+    const time = STEP_TIME[step.kind] ?? 900;
+    if (!skipping) bringIntoView(changed);
+    if (step.kind === "call" && !skipping) await rest(time * 0.55);
+    if (started !== workspace) return;
+    draw(state, skipping ? new Set() : changed);
+    if (!skipping) {
+      await rest(step.kind === "call" ? time * 0.45 : time);
+    }
+    previous = state;
+  }
+  editsAhead = editsAhead.filter(edit => edit.round > round.number);
+  clearLanes();
+  markNode(null);
+  sayHowRoundEnded(round, before, previous);
+  for (const key of [...yourChanges]) {
+    const [place, row, field] = key.split(":");
+    if (!fieldSameEverywhere(contactOf(shown, Number(row)), field)) continue;
+    yourChanges.delete(key);
+    changedThisRound.add(key);
+  }
+  draw(shown, new Set());
+}
+
+// An edit made while a round played goes in the log before the first round that ran after it.
+function logEditsBefore(roundNumber) {
+  const due = logLater.filter(entry => entry.round <= roundNumber);
+  logLater = logLater.filter(entry => entry.round > roundNumber);
+  for (const entry of due) addToLog(entry.step, true);
+}
+
+function rest(ms) {
+  return new Promise(done => { wake = done; setTimeout(done, ms); });
+}
+
+function noteQuietRound(round) {
+  quietInARow += 1;
+  const heartbeat = document.getElementById("heartbeat");
+  heartbeat.textContent = `Checked ${timesWord(quietInARow)} in a row with no news. Each check costs ${countWord(round.calls, "call")}.`;
+  heartbeat.classList.remove("beat");
+  void heartbeat.offsetWidth;
+  heartbeat.classList.add("beat");
+  pulsePath();
+  const log = document.getElementById("activity");
+  log.querySelector(".calm")?.remove();
+  if (!quietRow) {
+    quietRow = element("tr", `quiet ${log.children.length ? "newrun" : ""}`);
+    quietRow.append(element("td"), element("td", "mono"), element("td", "mono"));
+    log.append(quietRow);
+  }
+  quietRow.cells[0].textContent = `${quietInARow === 1 ? "1 check" : `${quietInARow} checks`} with no news`;
+  quietRow.cells[1].textContent = `${countWord(round.calls, "call")} each`;
+  scrollLog();
+}
+
+function pulsePath() {
+  const path = document.getElementById("path");
+  path.classList.remove("checking");
+  void path.offsetWidth;
+  path.classList.add("checking");
+  clearTimeout(pulsePath.timer);
+  pulsePath.timer = setTimeout(() => path.classList.remove("checking"), 700);
+}
+
+function showStep(step, index, round) {
+  say(step.text, step.trouble ? "bad" : "", true);
+  const parts = [textSpan(`Check ${round.number}, step ${index + 1} of ${round.steps.length}`)];
+  if (step.call) {
+    const call = document.createElement("code");
+    call.textContent = step.call;
+    const status = textSpan(String(step.status), "status");
+    if (failed(step)) status.classList.add("bad");
+    parts.push(call, status);
+  }
+  detail.replaceChildren(...parts);
+  markNode(step.app);
+  clearLanes();
+  if (step.kind === "call") lightLane(step);
+}
+
+function markNode(place) {
+  for (const node of document.querySelectorAll("[data-node]")) node.classList.toggle("busy", node.dataset.node === place);
+}
+
+function lightLane(step) {
+  const lane = document.querySelector(`[data-lane="${step.app}-${step.way}"]`);
+  lane.classList.add(step.trouble ? "trouble" : "lit");
+  if (calm.matches || skipping) return;
+  const blocks = [...lane.querySelectorAll(".block")];
+  const goingRight = lane.classList.contains("right");
+  blocks.forEach((block, at) => block.style.setProperty("--at", goingRight ? at : blocks.length - 1 - at));
+  lane.classList.add("moving");
+}
+
+function clearLanes() {
+  for (const lane of document.querySelectorAll(".lane")) lane.classList.remove("lit", "trouble", "moving");
+}
+
+function bringIntoView(keys) {
+  if (editing) return;   // never pull the page away from someone who is typing
+  const target = [...keys].map(key => cellAt(...key.split(":"))).find(Boolean);
+  if (!target) return;
+  const journey = document.getElementById("journey");
+  const stuck = getComputedStyle(journey).position === "sticky" ? journey.getBoundingClientRect().bottom : 0;
+  document.documentElement.style.setProperty("--stuck", `${stuck + 12}px`);
+  const box = target.getBoundingClientRect();
+  if (box.top >= stuck && box.bottom <= innerHeight) return;
+  target.scrollIntoView({ block: "nearest", behavior: calm.matches ? "auto" : "smooth" });
+}
+
+function sayHowRoundEnded(round, before, after) {
+  const trouble = round.steps.some(step => step.trouble);
+  const newConflicts = after.conflicts.slice(0, Math.max(0, after.conflicts.length - before.conflicts.length));
+  const newIssues = after.issues.filter(issue => !before.issues.some(old => same(old, issue)));
+  const allSame = everywhereSame(after);
+  const sentences = [allSame
+    ? `Done. All ${countWord(after.contacts.length, "contact")} are the same in Salesforce, Postgres and NetSuite.`
+    : "Done, but the three places do not match yet. The marked cells show where."];
+  sentences.push(`This check took ${howLong(round.seconds)} and made ${countWord(round.calls, "call")}. You watched it slowed down.`);
+  for (const conflict of newConflicts)
+    sentences.push(`Two places changed the ${fieldWord(conflict.field)} of ${contactName(after, conflict.row)}. ${whoKept(conflict)} See Conflicts below.`);
+  for (const issue of newIssues) sentences.push(`${NAMES[issue.app]} refused ${contactName(after, issue.row)}. See Issues below.`);
+  if (trouble && !newIssues.length) sentences.push("A call went wrong. See Activity below.");
+  const tone = newIssues.length || trouble ? "bad" : !allSame || newConflicts.length ? "wait" : "good";
+  say(sentences.join(" "), tone, true);
+}
+
+// The playback can be behind the server. An edit the person made after this round began is not in its states yet,
+// so it is laid on top, and the cell they changed never jumps back.
+function withEditsAhead(state, roundNumber) {
+  // The round that was running when the edit came may or may not hold it. Once a state shows it, stop.
+  editsAhead = editsAhead.filter(edit => !(edit.round === roundNumber && valueOf(state, edit.place, edit.row, edit.field) === edit.value));
+  const mine = editsAhead.filter(edit => edit.round >= roundNumber);
+  if (!mine.length) return state;
+  const copy = structuredClone(state);
+  for (const edit of mine) {
+    const record = contactOf(copy, edit.row)?.[edit.place];
+    if (record) record.values[FIELDS.indexOf(edit.field)] = edit.value;
+  }
+  return copy;
+}
+
+// ---------- the worker's pace ----------
+
+function drawWorker(state) {
+  const worker = state.worker;
+  document.getElementById("worker").classList.toggle("paused", !worker.running);
+  document.getElementById("pace").textContent = !worker.running ? "Paused. The worker is not checking."
+    : worker.check_every === 1 ? "Checking every 1 second" : `Quiet, so checking every ${worker.check_every} seconds`;
+  clock = { running: worker.running && worker.next_check_in !== null, every: worker.check_every,
+            deadline: performance.now() + (worker.next_check_in ?? 0) * 1000 };
+  if (calm.matches) drawClock();
+}
+
+function tickClock() {
+  if (!calm.matches) drawClock();
+  requestAnimationFrame(tickClock);
+}
+
+function drawClock() {
+  const bar = document.getElementById("clock"), left = document.getElementById("left");
+  if (!clock.running) { bar.style.width = "0"; left.textContent = ""; return; }
+  const seconds = Math.max(0, (clock.deadline - performance.now()) / 1000);
+  bar.style.width = `${Math.min(100, (1 - seconds / clock.every) * 100)}%`;
+  left.textContent = seconds > 0.05 ? `next in ${seconds.toFixed(1)} s` : "checking";
+}
+
+// ---------- drawing a state ----------
+
+function draw(state, flashing) {
+  shown = state;
+  for (const place of PLACES) drawPlace(place, state, flashing);
+  drawWaiting(state);
+  drawStats(state);
+  drawConflicts(state);
+  drawIssues(state);
+}
+
+function drawPlace(place, state, flashing) {
+  const table = tableOf(place);
+  if (!sameRows(table, state) && !editing) buildTable(table, place, state);
+  table.closest(".window").querySelector(".count").textContent =
+    countWord(state.contacts.filter(contact => contact[place]).length, place === "postgres" ? "row" : "item");
+  for (const contact of state.contacts) {
+    const row = table.querySelector(`tr[data-row="${contact.row}"]`);
+    if (!row) continue;
+    const record = contact[place];
+    row.hidden = !record;
+    if (!record) continue;
+    const idCell = row.querySelector("td.id");
+    idCell.textContent = shortId(record.id);
+    idCell.title = `${ID_NAMES[place]} ${record.id}`;
+    FIELDS.forEach((field, at) => drawCell(cellAt(place, contact.row, field), record.values[at], contact, flashing));
+  }
+}
+
+function sameRows(table, state) {
+  const built = [...table.querySelectorAll("tbody tr")].map(row => Number(row.dataset.row));
+  return same(built, state.contacts.map(contact => contact.row));
+}
+
+function buildTable(table, place, state) {
+  const columns = document.createElement("colgroup");
+  for (const name of ["id", ...FIELDS]) columns.append(element("col", name));
+  const headRow = document.createElement("tr");
+  headRow.append(headerCell(ID_NAMES[place], "id"));
+  for (const field of FIELDS) headRow.append(headerCell(place === "postgres" ? field : FIELD_NAMES[field], field));
+  const head = document.createElement("thead");
+  head.append(headRow);
+  const body = document.createElement("tbody");
+  for (const contact of state.contacts) {
+    const row = document.createElement("tr");
+    row.dataset.row = contact.row;
+    row.append(element("td", "id"));
+    for (const field of FIELDS) row.append(buildCell(place, contact.row, field));
+    body.append(row);
+  }
+  table.replaceChildren(table.querySelector("caption"), columns, head, body);
+}
+
+function headerCell(text, kind) {
+  const cell = element("th", kind, text);
+  cell.scope = "col";
+  return cell;
+}
+
+function buildCell(place, row, field) {
+  const cell = element("td", `cell ${field}`);
+  Object.assign(cell.dataset, { place, row, field });
+  const button = element("button", "value");
+  button.type = "button";
+  button.append(element("span", "label", FIELD_NAMES[field]), element("span", "text"), element("span", "pencil"));
+  button.addEventListener("click", () => openEditor(cell, valueOf(shown, place, row, field) ?? ""));
+  cell.append(button);
+  return cell;
+}
+
+function drawCell(cell, value, contact, flashing) {
+  const { place, field } = cell.dataset;
+  const key = cellKey(place, contact.row, field);
+  const button = cell.querySelector(".value"), text = button.querySelector(".text");
+  text.textContent = value ?? "empty";
+  text.classList.toggle("empty", value === null);
+  text.title = value ?? "";
+  button.setAttribute("aria-label", `${FIELD_NAMES[field]} of ${contactName(shown, contact.row)} in ${NAMES[place]}: ${value ?? "empty"}. Press to change.`);
+  const differs = !fieldSameEverywhere(contact, field);
+  const refusedHere = differs && place !== "postgres" && shown.issues.some(issue => issue.app === place && issue.row === contact.row);
+  cell.classList.toggle("differs", differs && !refusedHere);
+  cell.classList.toggle("refused-by-app", refusedHere);
+  cell.classList.toggle("arrived", !differs && changedThisRound.has(key));
+  cell.classList.toggle("yours", yourChanges.has(key));
+  drawRefusal(cell, key);
+  if (flashing.has(key) && !calm.matches) {
+    cell.classList.remove("flash");
+    void cell.offsetWidth;   // start the flash again even if it was running
+    cell.classList.add("flash");
+  }
+}
+
+function drawRefusal(cell, key) {
+  const here = Boolean(refusal) && key === cellKey(refusal.place, refusal.row, refusal.field);
+  const note = cell.querySelector(".refusal");
+  cell.classList.toggle("refused", here);
+  if (!here) { note?.remove(); return; }
+  if (note) return;
+  const box = element("div", "refusal", refusal.message);
+  const again = element("button", "", `Fix "${refusal.typed}"`);
+  again.type = "button";
+  again.addEventListener("click", () => openEditor(cell, refusal.typed));
+  box.append(again);
+  cell.append(box);
+}
+
+function drawSwitch(state) {
+  switchButton.setAttribute("aria-checked", String(state.running));
+  document.getElementById("switch-state").textContent = state.running ? "Active" : "Paused";
+  document.getElementById("paused-note").hidden = state.running;
+  document.getElementById("journey").classList.toggle("paused", !state.running);
+}
+
+function drawWaiting(state) {
+  for (const app of APPS) {
+    const line = document.querySelector(`[data-waiting="${app}"]`), count = state.waiting[app];
+    line.textContent = count ? `${count} waiting for ${NAMES[app]}` : "nothing waiting";
+    line.classList.toggle("some", count > 0);
+  }
+}
+
+function drawStats(state) {
+  const rows = [
+    ["Contacts", app => state.contacts.filter(contact => contact[app]).length, ""],
+    ["Waiting to be sent", app => state.waiting[app], "some"],
+    ["Calls made", app => state.calls[app], ""],
+    ["Issues", app => state.issues.filter(issue => issue.app === app).length, "bad"],
+  ];
+  document.getElementById("stats").replaceChildren(...rows.map(([name, count, alarm]) => {
+    const row = document.createElement("tr");
+    row.append(element("td", "", name));
+    for (const app of APPS) {
+      const value = count(app);
+      row.append(element("td", `number ${value && alarm ? alarm : ""}`, String(value)));
+    }
+    return row;
+  }));
+}
+
+function drawConflicts(state) {
+  fillTable("conflicts", 5, "No conflicts. Nobody changed the same value in two places at once.", state.conflicts.map(conflict => [
+    contactName(state, conflict.row), fieldWord(conflict.field), NAMES[conflict.winner], conflict.kept ?? "empty",
+    `${conflict.lost ?? "empty"} (from ${loserOf(conflict)})`,
+  ]));
+}
+
+// "database" means Postgres. The value that lost came from the app whose pull found it, unless that app won.
+function whoKept(conflict) {
+  return `${NAMES[conflict.winner]} kept ${conflict.kept ?? "an empty value"}. ${loserOf(conflict)}'s ${conflict.lost ?? "empty value"} lost.`;
+}
+
+function loserOf(conflict) {
+  return conflict.winner === conflict.app ? "Postgres" : NAMES[conflict.app];
+}
+
+function drawIssues(state) {
+  fillTable("issues", 4, "No issues. Every app took every contact.", state.issues.map(issue => [
+    NAMES[issue.app], contactName(state, issue.row), issue.code, issue.message,
+  ]));
+}
+
+function fillTable(id, width, emptyLine, rows) {
+  const body = document.getElementById(id);
+  if (!rows.length) {
+    const row = element("tr", "calm"), cell = element("td", "", emptyLine);
+    cell.colSpan = width;
+    row.append(cell);
+    body.replaceChildren(row);
+    return;
+  }
+  body.replaceChildren(...rows.map(values => {
+    const row = document.createElement("tr");
+    for (const value of values) row.append(element("td", "", value));
+    return row;
+  }));
+}
+
+function addToLog(step, firstOfGroup) {
+  const log = document.getElementById("activity");
+  log.querySelector(".calm")?.remove();
+  if (step.kind === "edit") { quietRow = null; quietInARow = 0; }
+  const kind = step.trouble ? "trouble" : step.kind === "edit" ? "edit" : step.kind === "start" ? "begin" : "";
+  const row = element("tr", `${kind} ${firstOfGroup && log.children.length ? "newrun" : ""}`);
+  row.append(element("td", "", step.text), element("td", "mono", step.call ?? ""));
+  const answer = element("td", "mono", step.status === null ? "" : String(step.status));
+  if (step.status !== null) answer.classList.add(failed(step) ? "no" : "ok");
+  row.append(answer);
+  log.append(row);
+  scrollLog();
+}
+
+function scrollLog() {
+  const scroller = document.getElementById("activity-scroll");
+  scroller.scrollTop = scroller.scrollHeight;
+}
+
+function say(text, tone, onCaption) {
+  if (onCaption) {
+    caption.textContent = text;
+    caption.className = `caption ${tone}`;
+    detail.replaceChildren();
+    return;
+  }
+  // A round is playing in the caption, so the news about this edit goes next to the tables.
+  howText.textContent = text;
+  const how = document.getElementById("how");
+  how.classList.add("saved");
+  clearTimeout(say.timer);
+  say.timer = setTimeout(() => { howText.textContent = HOW; how.classList.remove("saved"); }, 5000);
+}
+
+// ---------- editing a value in place ----------
+
+function openEditor(cell, startText) {
+  closeEditor(false);
+  const box = element("form", "editor");
+  const input = document.createElement("input");
+  input.value = startText;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", `New ${fieldWord(cell.dataset.field)} for ${contactName(shown, Number(cell.dataset.row))} in ${NAMES[cell.dataset.place]}`);
+  const save = element("button", "save", "Save");
+  save.type = "submit";
+  const cancel = element("button", "cancel", "Cancel");
+  cancel.type = "button";
+  box.append(input, save, cancel);
+  box.addEventListener("submit", event => { event.preventDefault(); saveEdit(cell, input.value); });
+  cancel.addEventListener("click", () => closeEditor(true));
+  box.addEventListener("keydown", event => { if (event.key === "Escape") { event.preventDefault(); closeEditor(true); } });
+  cell.append(box);
+  cell.classList.add("editing");
+  editing = { cell, box };
+  input.focus();
+  input.select();
+}
+
+function closeEditor(giveFocusBack) {
+  if (!editing) return;
+  const { cell, box } = editing;
+  editing = null;
+  box.remove();
+  cell.classList.remove("editing");
+  if (giveFocusBack) cell.querySelector(".value").focus();
+}
+
+// ---------- small helpers ----------
+
+function fillLanes() {
+  for (const blocks of document.querySelectorAll(".lane .blocks"))
+    for (let at = 0; at < BLOCKS_PER_LANE; at++) blocks.append(element("span", "block"));
+}
+
+function cellsThatChanged(before, after) {
+  const changed = new Set();
+  for (const contact of after.contacts) {
+    const old = contactOf(before, contact.row);
+    for (const place of PLACES) FIELDS.forEach((field, at) => {
+      if (contact[place] && old?.[place]?.values[at] !== contact[place].values[at]) changed.add(cellKey(place, contact.row, field));
+    });
+  }
+  return changed;
+}
+
+function fieldSameEverywhere(contact, field) {
+  const at = FIELDS.indexOf(field);
+  const values = PLACES.map(place => contact?.[place] ? contact[place].values[at] : undefined);
+  return values.every(value => value !== undefined && value === values[0]);
+}
+
+function everywhereSame(state) {
+  return state.contacts.every(contact => FIELDS.every(field => fieldSameEverywhere(contact, field)));
+}
+
+function contactOf(state, row) {
+  return state.contacts.find(contact => contact.row === row);
+}
+
+function valueOf(state, place, row, field) {
+  return contactOf(state, row)?.[place]?.values[FIELDS.indexOf(field)] ?? null;
+}
+
+function contactName(state, row) {
+  const contact = contactOf(state, row);
+  const record = contact && (contact.postgres ?? contact.salesforce ?? contact.netsuite);
+  return (record && record.values.slice(0, 2).filter(Boolean).join(" ")) || `contact ${row}`;
+}
+
+function failed(step) {
+  return step.trouble || typeof step.status !== "number" || step.status >= 400;
+}
+
+function shortId(id) {
+  return id.length > 7 ? `…${id.slice(-5)}` : id;
+}
+
+function howLong(seconds) {
+  const ms = seconds * 1000;
+  if (ms < 1) return "less than 1 ms";
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${seconds.toFixed(1)} s`;
+}
+
+function timesWord(count) {
+  return count === 1 ? "once" : `${count} times`;
+}
+
+function countWord(count, word) {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+function fieldWord(field) {
+  return FIELD_NAMES[field].toLowerCase();
+}
+
+function cellKey(place, row, field) {
+  return `${place}:${row}:${field}`;
+}
+
+function cellAt(place, row, field) {
+  return document.querySelector(`[data-place="${place}"] td[data-row="${row}"][data-field="${field}"]`);
+}
+
+function tableOf(place) {
+  return document.querySelector(`.window[data-place="${place}"] table`);
+}
+
+function textSpan(text, kind = "") {
+  return element("span", kind, text);
+}
+
+function element(tag, kind = "", text = "") {
+  const node = document.createElement(tag);
+  if (kind.trim()) node.className = kind.trim();
+  if (text) node.textContent = text;
+  return node;
+}
+
+function same(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+</script>
+</html>
