@@ -1,10 +1,14 @@
 """Small things the demos share."""
 
 import calendar
+from http.server import BaseHTTPRequestHandler
 from typing import Any, Protocol
 
 import psycopg
 from psycopg import sql
+
+# Both web pages use this port on purpose. They empty the same database, so the port stops two at once.
+PORT = 8000
 
 
 class Clock:
@@ -40,3 +44,24 @@ def edit_row(app: psycopg.Connection, db_id: int, **values: Any) -> None:
     """The customer's app changes a row in its own database."""
     sets = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(column)) for column in values)
     app.execute(sql.SQL("UPDATE contacts SET {} WHERE id = %s").format(sets), [*values.values(), db_id])
+
+
+class LocalPage(BaseHTTPRequestHandler):
+    """A web page for this laptop only."""
+
+    def from_our_page(self) -> bool:
+        # Only our own page may press the buttons. Without this, any website open in the browser could.
+        return (
+            self.headers["Host"] == f"127.0.0.1:{PORT}"
+            and self.headers["Origin"] == f"http://127.0.0.1:{PORT}"
+        )
+
+    def reply(self, status: int, kind: str, body: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
