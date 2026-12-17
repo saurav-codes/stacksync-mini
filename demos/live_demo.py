@@ -1,4 +1,4 @@
-"""Run: uv run demos/live_demo.py   then open http://127.0.0.1:8000
+"""Run: uv run demos/live_demo.py   then open http://127.0.0.1:8000 (or http://localhost:8000)
 A page with buttons. Each button runs the real sync, records every step, and plays it back.
 
 The page makes nothing up. Every step holds the API call that was made, the status that came back,
@@ -426,10 +426,9 @@ class Page(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         # Only our own page may press the buttons. Without this, any website open in the browser could.
-        if (
-            self.headers["Host"] != f"127.0.0.1:{PORT}"
-            or self.headers["Origin"] != f"http://127.0.0.1:{PORT}"
-        ):
+        # The page works at 127.0.0.1 and at localhost, the two names people type.
+        hosts = (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
+        if self.headers["Host"] not in hosts or self.headers["Origin"] != f"http://{self.headers['Host']}":
             return self._reply(403, "text/plain", b"not allowed")
         scenario = SCENARIOS.get(self.path.removeprefix("/run/"))
         if not scenario:

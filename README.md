@@ -11,6 +11,7 @@ flowchart LR
 
 ```
 createdb stacksync_mini             # once
+uv run demos/walkthrough.py         # one sync, step by step: press Enter to see each step
 uv run demos/live_demo.py           # a page with buttons: watch the sync work, and break it
 uv run demos/step4_three_places.py  # all three in sync
 uv run demos/step5_problems.py      # break it in 8 ways, watch it recover
@@ -103,6 +104,7 @@ It all lives in `src/stacksync_mini`. A new app needs a new connector with the s
 
 A small version, built in one day with AI help. It has never run on a real Salesforce or NetSuite account. It handles one company and four fields, and it has no timer.
 
+- **[WALKTHROUGH.md](docs/WALKTHROUGH.md)**: the step by step demo, and what each step shows
 - **[DIAGRAM.md](docs/DIAGRAM.md)**: everything above in one full diagram
 - **[QUESTIONS.md](docs/QUESTIONS.md)**: what is missing, why, and how I would build it
 - **[NOTES.md](docs/NOTES.md)**: every detail, with links to the official docs
