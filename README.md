@@ -11,6 +11,7 @@ flowchart LR
 
 ```
 createdb stacksync_mini             # once
+uv run demos/hands_on.py            # a page where you edit a contact in one app, and watch it change in the other
 uv run demos/live_demo.py           # a page with buttons: watch the sync work, and break it
 uv run demos/step4_three_places.py  # all three in sync
 uv run demos/step5_problems.py      # break it in 8 ways, watch it recover
