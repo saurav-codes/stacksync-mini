@@ -34,7 +34,7 @@ flowchart LR
 | --- | --- | --- |
 | 1 | Everyone has the same two contacts | `id_map` and `last_synced` |
 | 2 | A rep changes Ada's email in Salesforce | Only Salesforce is yellow |
-| 3 | Pull from Salesforce | The query "after the bookmark", Postgres turns yellow, two notes appear, the bookmark moves |
+| 3 | Pull from Salesforce | The query "after last_read", Postgres turns yellow, two notes appear, last_read moves on |
 | 4 | Pull from NetSuite | Nothing new. We pull every app before we push |
 | 5 | Push to Salesforce | No API call. The note is crossed off: Salesforce already has it |
 | 6 | Push to NetSuite | One PATCH with only the email. `last_synced` for NetSuite moves |
@@ -45,8 +45,8 @@ flowchart LR
 
 ## What to say, in five lines
 
-1. "Postgres sits in the middle. Every app has a bookmark, so a pull asks only for what changed since last time."
-2. "A pull saves the contacts and the bookmark in one transaction, so a crash never skips or repeats a change."
+1. "Postgres sits in the middle. For every app we save the last contact we read, so a pull asks only for what changed since then."
+2. "A pull saves the contacts and `last_read` in one transaction, so a crash never skips or repeats a change."
 3. "The Postgres trigger writes a note for each app. A push reads the notes and uses id_map to find the contact in that app."
 4. "last_synced is what the app had last time. It tells us who changed what, and it stops our own writes from going round in circles."
 5. "When both sides change one field, the owner the customer chose wins, and the losing value is kept in conflicts."
