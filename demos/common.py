@@ -51,10 +51,9 @@ class LocalPage(BaseHTTPRequestHandler):
 
     def from_our_page(self) -> bool:
         # Only our own page may press the buttons. Without this, any website open in the browser could.
-        return (
-            self.headers["Host"] == f"127.0.0.1:{PORT}"
-            and self.headers["Origin"] == f"http://127.0.0.1:{PORT}"
-        )
+        # The page works at 127.0.0.1 and at localhost, the two names people type.
+        hosts = (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
+        return self.headers["Host"] in hosts and self.headers["Origin"] == f"http://{self.headers['Host']}"
 
     def reply(self, status: int, kind: str, body: bytes) -> None:
         self.send_response(status)

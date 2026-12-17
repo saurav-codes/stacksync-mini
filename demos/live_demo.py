@@ -1,4 +1,4 @@
-"""Run: uv run demos/live_demo.py   then open http://127.0.0.1:8000
+"""Run: uv run demos/live_demo.py   then open http://127.0.0.1:8000 (or http://localhost:8000)
 A page with buttons. Each button runs the real sync, records every step, and plays it back.
 
 The page makes nothing up. Every step holds the API call that was made, the status that came back,

@@ -1,4 +1,4 @@
-"""Run: uv run demos/hands_on.py   then open http://127.0.0.1:8000
+"""Run: uv run demos/hands_on.py   then open http://127.0.0.1:8000 (or http://localhost:8000)
 A page that shows Salesforce, Postgres and NetSuite side by side. Change a cell in one of them,
 and watch the sync carry it to the other two.
 
