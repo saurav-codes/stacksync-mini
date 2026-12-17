@@ -133,10 +133,10 @@ class Walkthrough:
                 "SELECT app, db_id, app_id, last_synced FROM id_map ORDER BY app, db_id"
             )
         }
-        bookmarks: Snapshot = {
+        last_reads: Snapshot = {
             app: [app, f"after {changed_at[:19]}", f"id {app_id}"]
             for app, changed_at, app_id in self.app.execute(
-                "SELECT app, changed_at, app_id FROM bookmark WHERE list = 'contacts' ORDER BY app"
+                "SELECT app, changed_at, app_id FROM last_read WHERE list = 'contacts' ORDER BY app"
             )
         }
         conflicts: Snapshot = {
@@ -149,7 +149,7 @@ class Walkthrough:
             "The three places": places,
             "changes (notes the trigger wrote: rows push must look at)": notes,
             "id_map (which contact is which row, and what the app had last time)": pairs,
-            "bookmark (where each pull stopped)": bookmarks,
+            "last_read (the last contact each pull read)": last_reads,
             "conflicts (the value that lost)": conflicts,
         }
 
@@ -227,9 +227,9 @@ def main() -> None:
     w.show()
 
     w.title(
-        "Pull from Salesforce: what changed since our bookmark?",
-        "engine.pull() asks only for contacts changed after the bookmark (time + id, so none are skipped).\n"
-        "The new value, the new last_synced and the new bookmark are saved in ONE transaction.\n"
+        "Pull from Salesforce: what changed after the last contact we read?",
+        "engine.pull() asks only for contacts changed after last_read (time + id, so none are skipped).\n"
+        "The new value, the new last_synced and the new last_read are saved in ONE transaction.\n"
         "Saving the row fires the Postgres trigger: it writes one note per app, 'row 1 changed'.",
     )
     w.said(w.pull(w.salesforce))
