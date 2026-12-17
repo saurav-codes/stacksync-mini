@@ -89,6 +89,7 @@ Sending twice is safe: each new contact carries our own key, so the app finds it
 
 ```mermaid
 flowchart LR
+    T["timer.py<br/>check every 1 or 5 seconds"] --> E
     E["engine.py<br/>the rules"] --> D["database.py<br/>the tables"]
     E --> S["connectors/salesforce.py"]
     E --> N["connectors/netsuite.py"]
