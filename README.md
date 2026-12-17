@@ -32,13 +32,13 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    A["Bookmark:<br/>where we stopped"] --> B["Ask the app:<br/>what changed since?"]
+    A["last_read:<br/>the last contact we read"] --> B["Ask the app:<br/>what changed since?"]
     B --> C["Save the contacts"]
-    C --> D["Move the bookmark"]
+    C --> D["Save last_read"]
     D -->|next time| A
 ```
 
-The contacts and the bookmark are saved together. After a crash, we start again from the bookmark.
+The contacts and `last_read` are saved together. After a crash, we go on from the last contact we read.
 
 ## 3. Push: what do we send?
 
