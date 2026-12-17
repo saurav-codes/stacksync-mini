@@ -8,8 +8,8 @@ This is a small version, made to show the hard parts of a sync. It has never run
 - **How I would build it:** use Salesforce's Bulk API for the first big copy. Read the waiting changes in pages, because push now loads them all into memory at once.
 
 **2. How fast is it? Can it be faster?**
-- **Today:** it syncs when a script calls it. There is no timer yet.
-- **Why not:** a timer is easy to add, and running by hand lets me show one step at a time.
+- **Today:** on the fake apps, one round takes a few thousandths of a second. The `hands_on` page checks once a second while data changes, and once every five seconds after three quiet rounds (`timer.py`). The other demos sync when a script calls them, to show one step at a time.
+- **Why not more:** every check of an app costs at least one API call, even when nothing changed. A quiet round here costs 3.
 - **How I would build it:** check often when data is changing and less often when it is quiet. [Stacksync's docs](https://docs.stacksync.com/connectors/salesforce/two-way-sync) describe the same idea. Each check costs at least one API call, so faster also means more calls.
 
 **3. What if the customer adds a new field?**
