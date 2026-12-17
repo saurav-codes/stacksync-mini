@@ -20,12 +20,12 @@ This is a small version, made to show the hard parts of a sync. It has never run
 **4. How would you run this for 1,000 companies?**
 - **Today:** one company, one worker.
 - **Why not:** it needs a job queue and safe storage for each customer's login, which would hide the sync rules I want to show.
-- **How I would build it:** give each company its own bookmark, notes and call limit. Put the syncs in a queue with many workers, but run only one worker per company and app at a time. One slow company then can't block the others.
+- **How I would build it:** give each company its own `last_read`, notes and call limit. Put the syncs in a queue with many workers, but run only one worker per company and app at a time. One slow company then can't block the others.
 
 **5. How do you know a sync is stuck?**
 - **Today:** every run says what it did and why it stopped. `SELECT app, count(DISTINCT db_id) FROM changes GROUP BY app` shows how many rows are waiting, and `issues` shows what was refused.
 - **Why not more:** there is no server running all day, so there is nothing to send an alert.
-- **How I would build it:** save the time on each note. Alert when the oldest one is too old, when the bookmark stops moving while the app has changes, or when issues jump.
+- **How I would build it:** save the time on each note. Alert when the oldest one is too old, when `last_read` stops moving while the app has changes, or when issues jump.
 
 **6. How do you do the first big copy without blocking live changes?**
 - **Today:** the first copy and later changes use the same code. If it stops, it goes on from the last saved page, but new changes wait until it is done.
