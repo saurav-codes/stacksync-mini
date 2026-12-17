@@ -10,6 +10,7 @@ A small two-way sync between Salesforce, NetSuite and Postgres. It is a demo to 
 | `src/stacksync_mini/connectors/` | One file per app. Everything about that app's API, and nothing else. |
 | `src/stacksync_mini/contact.py` | The shapes the engine and connectors pass to each other. |
 | `src/stacksync_mini/calls.py` | Waiting and trying again. |
+| `src/stacksync_mini/timer.py` | How long to wait before the next round. |
 | `src/stacksync_mini/database.py` | The Postgres tables. |
 | `src/stacksync_mini/fakes/` | Stand-ins for the real APIs. Copy the official docs, and say where the docs are unclear. |
 | `demos/` | Scripts and the web page. No sync rules here. |
